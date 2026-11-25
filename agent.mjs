@@ -31,6 +31,7 @@ function schemaFor(input) {
   const statuses = ['suggested', 'not_needed'];
   if (input.records.some((m) => m.kind === 'sent')) statuses.push('already_answered');
   return obj({
+    tieu_de_vi: str,
     intent: enumOf(...intents),
     tom_tat_vi: arr(item),
     viec_can_lam_vi: arr(item),
@@ -209,6 +210,15 @@ function supportedValues(claim) {
   return literals(claim.text.replace(/^\s*\d{1,2}[.)]\s+/u, '')).every((value) => known.has(value));
 }
 
+function conversationTitle(proposed, summary) {
+  const candidate = typeof proposed === 'string' ? proposed.trim() : '';
+  const evidence = summary.flatMap((item) => item.evidence);
+  const text = candidate && supportedValues({ text: candidate, evidence }) ? candidate : summary[0].text;
+  const words = text.trim().split(/\s+/u).slice(0, 8);
+  while (words.length > 1 && [...words.join(' ')].length > 64) words.pop();
+  return [...words.join(' ')].slice(0, 64).join('');
+}
+
 function groundDraftValues(result) {
   if (result.reply.status !== 'suggested' || supportedValues(result.reply)) return;
   result.reply.text =
@@ -276,9 +286,10 @@ export async function analyze({ input, serialized }, scope) {
     });
     inputTokens += data.inputTokens;
     outputTokens += data.outputTokens;
-    let result;
+    let result, proposedTitle;
     try {
       const raw = JSON.parse(data.content);
+      proposedTitle = raw.tieu_de_vi;
       const vietnameseItems = (items) =>
         items.map((item) => ({ text: item.tieng_viet, evidence: item.evidence }));
       result = {
@@ -310,7 +321,8 @@ export async function analyze({ input, serialized }, scope) {
     groundStandaloneReply(result, input, targetText);
     groundDraftValues(result);
     applySentReply(result, input, targetText);
-    return { result, inputTokens, outputTokens, model: data.model };
+    const title = conversationTitle(proposedTitle, result.summary);
+    return { title, result, inputTokens, outputTokens, model: data.model };
   }
   throw fail(422, feedback);
 }

@@ -26,6 +26,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'turn/start') {
     assert.deepEqual(params.environments, []);
     assert.equal(params.outputSchema.additionalProperties, false);
+    assert.ok(params.outputSchema.required.includes('tieu_de_vi'));
     const input = JSON.parse(params.input[0].text);
     const fault = readFileSync(join(home, 'fault'), 'utf8');
     appendFileSync(join(home, 'calls'), JSON.stringify({ input, model: requestedModel, effort: params.effort, instructions }) + '\n');
@@ -53,6 +54,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     reply.language = language;
     if (reply.language === 'en') reply.draft = 'I will check.';
     const result = {
+      tieu_de_vi: sent ? 'Kết quả kiểm tra' : 'Yêu cầu kiểm tra',
       intent: 'request',
       tom_tat_vi: [{ tieng_viet: 'Người gửi cần xác nhận.', evidence: evidence(target) }],
       reply,

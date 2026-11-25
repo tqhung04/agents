@@ -79,6 +79,9 @@ test('conversation context, evidence checks, language selection, cache and persi
   const params = { target_id: aid, source_ids: [aid], language: 'auto' };
   const firstRun = await post(path + '/analyze', params);
   assert.equal(firstRun.status, 200);
+  assert.equal(firstRun.data.title, 'Yêu cầu kiểm tra');
+  const history = await (await fetch(base + '/api/threads')).json();
+  assert.equal(history.find((t) => t.id === a.id).title, firstRun.data.title);
   assert.equal(firstRun.data.analysis.result.language, 'ja');
   assert.equal(firstRun.data.analysis.result.reply.text, '確認して、改めてご連絡します。');
   assert.equal((await post(path + '/analyze', params)).data.cached, true);
@@ -107,6 +110,10 @@ test('conversation context, evidence checks, language selection, cache and persi
   assert.equal((await post(path + '/messages', add)).data.messages.length, 2);
   const sent = updated.messages[1].id;
   const next = await post(path + '/analyze', { ...params, source_ids: [aid, sent] });
+  assert.equal(next.data.title, 'Kết quả kiểm tra');
+  const previousSources = await post(path + '/analyze', params);
+  assert.equal(previousSources.data.cached, true);
+  assert.equal(previousSources.data.title, next.data.title);
   assert.equal(next.data.analysis.result.reply.status, 'already_answered');
   assert.equal(next.data.analysis.result.reply.text, '');
   assert.deepEqual(
@@ -120,6 +127,7 @@ test('conversation context, evidence checks, language selection, cache and persi
     await fault(problem);
     assert.equal((await post(viPath, vi)).status, 422, problem);
   }
+  assert.equal((await (await fetch(base + '/api/threads/' + b.id)).json()).title, b.title);
   await fault('invented-code');
   const groundedVi = (await post(viPath, vi)).data.analysis.result;
   assert.equal(groundedVi.language, 'vi');
@@ -153,6 +161,7 @@ test('conversation context, evidence checks, language selection, cache and persi
   await stop();
   await start();
   const saved = await (await fetch(base + path)).json();
+  assert.equal(saved.title, next.data.title);
   assert.equal(saved.messages.length, 2);
   assert.equal(saved.analysis.result.reply.status, 'already_answered');
   // The first inference after restart revalidates the account before allowing cached reads.
@@ -205,6 +214,7 @@ test('conversation context, evidence checks, language selection, cache and persi
     assert.equal(added.data.messages[1].body, related);
     const source = [{ id: target, quote: url }];
     const output = {
+      tieu_de_vi: 'Kiểm tra ticket OPS-1042',
       intent: 'link_review',
       tom_tat_vi: [{ tieng_viet: 'Người gửi nhờ bạn kiểm tra ticket OPS-1042.', evidence: source }],
       viec_can_lam_vi: [
@@ -239,6 +249,7 @@ test('conversation context, evidence checks, language selection, cache and persi
     const before = (await calls()).length;
     const analysis = await post(route + '/analyze', query);
     assert.equal(analysis.status, 200, analysis.data.error);
+    assert.equal(analysis.data.title, 'Kiểm tra ticket OPS-1042');
     assert.deepEqual(analysis.data.analysis.result.summary[0].evidence, source);
     const logged = await calls();
     assert.equal(logged.length, before + 1);
@@ -260,6 +271,7 @@ test('conversation context, evidence checks, language selection, cache and persi
     const suggestion = 'Có thể đối chiếu chi phí thực tế của dự án tương tự.';
     const draft = 'Hay mình thử lấy một dự án cũ làm mốc cho dễ ước tính?';
     await fault(JSON.stringify({
+      tieu_de_vi: ' Ước tính\n lợi nhuận dự án ',
       intent: 'discussion',
       tom_tat_vi: [{ tieng_viet: 'Người gửi thấy khó ước tính lợi nhuận dự án.', evidence }],
       viec_can_lam_vi: [{ tieng_viet: suggestion, evidence }],
@@ -270,6 +282,7 @@ test('conversation context, evidence checks, language selection, cache and persi
     const analyzed = await post(route + '/analyze', { target_id: target, source_ids: [target] });
     assert.equal(analyzed.status, 200, analyzed.data.error);
     const record = (await calls()).at(-1).input.records[0];
+    assert.equal(analyzed.data.title, 'Ước tính lợi nhuận dự án');
     assert.deepEqual(record, { id: target, kind: 'incoming', parent_id: null, sent_at: null, body });
     const saved = (await (await fetch(base + route)).json()).analysis.result;
     assert.ok(!Object.hasOwn(saved, 'chatwork'));

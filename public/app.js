@@ -26,6 +26,7 @@ const state = {
   version: 0,
   notice: '',
 };
+const appTitle = document.title;
 const typeLabels = { incoming: 'Tin nhận được', note: 'Thông tin bổ sung', sent: 'Tôi đã trả lời' };
 const fmtDate = (v) =>
   new Intl.DateTimeFormat('vi-VN', {
@@ -135,6 +136,7 @@ function panelTitle(name, text) {
   );
 }
 function drawNew() {
+  document.title = appTitle;
   $('#crumb').textContent = 'Trao đổi mới';
   $('#main').innerHTML =
     '<form id="create" class="card pad compose"><h1 class="compose-title"><label for="initial-body">Tin nhắn nhận được</label></h1>' +
@@ -257,6 +259,7 @@ function messageLabel(m) {
 function drawThread() {
   const t = state.thread;
   if (!t) return;
+  document.title = t.title + ' · Tomo';
   $('#crumb').textContent = 'Chi tiết trao đổi';
   const busy = state.busy.has(t.id);
   const timeline = t.messages
@@ -385,6 +388,10 @@ async function doAnalysis() {
       target_id: target,
       source_ids: sources,
     });
+    const entry = state.threads.find((thread) => thread.id === t.id);
+    if (entry) entry.title = res.title;
+    if (state.thread?.id === t.id) state.thread.title = res.title;
+    drawNav();
     if (state.thread?.id === t.id && state.focus === target) {
       state.analysis = res.analysis;
       state.notice = res.cached ? 'Dùng lại kết quả đã lưu · 0 token mới.' : '';

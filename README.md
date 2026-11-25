@@ -28,7 +28,7 @@ Kiểm tra đăng nhập bằng `docker compose exec app codex login status`. Đ
 |---|---|---|
 | `public/index.html`, `public/app.js`, `public/style.css` | Trình duyệt | Nhập tin, tìm trao đổi, chọn tin cần trả lời, thêm câu thực tế đã gửi, xem và sao chép nháp. |
 | `server.mjs` | Node.js trong container | Nhận HTTP, kiểm tra yêu cầu và đăng nhập, điều phối phân tích, gộp các yêu cầu trùng đang chạy. |
-| `store.mjs` | Node.js và SQLite | Lưu hội thoại, quan hệ tin cha–con, các lần phân tích và trích dẫn. Tên hội thoại mới lấy từ đầu tin nhắn. |
+| `store.mjs` | Node.js và SQLite | Lưu hội thoại, quan hệ tin cha–con, các lần phân tích và trích dẫn. Sau khi phân tích thành công, tiêu đề ngắn do AI tạo thay cho tên tạm lấy từ đầu tin. |
 | [skill/analyze-chatwork-message/SKILL.md](skill/analyze-chatwork-message/SKILL.md) | Codex | Hướng dẫn cách đọc trao đổi, tóm tắt bằng tiếng Việt, soạn nháp và trích dẫn nguồn. |
 | `agent.mjs` | Node.js | Nạp skill, gửi nguyên văn các tin được chọn và JSON schema cho AI, kiểm tra cấu trúc, ngôn ngữ và trích dẫn trong kết quả. |
 | `codex.mjs` | Node.js gọi Codex CLI qua stdin/stdout | Kiểm tra cấu hình đăng nhập, mở phiên tạm cho một lần suy luận, chuyển lỗi xác thực và hạn mức thành thông báo tiếng Việt. |

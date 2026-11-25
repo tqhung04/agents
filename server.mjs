@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze, makeInput } from './agent.mjs';
 import { credentials, requireCredentials, canUseCache, fail } from './codex.mjs';
-import { listThreads, detail, addThread, addMessage, cachedAnalysis, saveAnalysis } from './store.mjs';
+import { listThreads, getThread, detail, addThread, addMessage, cachedAnalysis, saveAnalysis } from './store.mjs';
 
 const allowedHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 const staticFiles = new Map([
@@ -62,13 +62,14 @@ async function analyzeThread(thread, data) {
   if (records.length !== ids.length) throw fail(400, 'Nguồn phải thuộc cùng trao đổi.');
   const input = makeInput(records, target.id);
   const cached = canUseCache(scope) && cachedAnalysis(thread.id, input.key);
-  if (cached) return { analysis: cached, cached: true };
+  if (cached) return { analysis: cached, title: getThread(thread.id).title, cached: true };
   const requestKey = scope + ':' + input.key;
   if (inflight.has(requestKey)) return inflight.get(requestKey);
   if (inflight.size) throw fail(429, 'AI đang phân tích một tin khác. Vui lòng thử lại khi hoàn tất.');
   const work = (async () => {
     const completion = await analyze(input, scope);
-    return { analysis: saveAnalysis(thread, target, records, input.key, completion), cached: false };
+    const analysis = saveAnalysis(thread, target, records, input.key, completion);
+    return { analysis, title: completion.title, cached: false };
   })();
   inflight.set(requestKey, work);
   try {

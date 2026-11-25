@@ -37,11 +37,14 @@ function validatedMessage(data) {
 function unpack(row) {
   return row ? { ...row, result: JSON.parse(row.result), sources: JSON.parse(row.sources) } : null;
 }
-export function detail(id) {
+export function getThread(id) {
   const thread = one('SELECT id,title,created_at FROM threads WHERE id=?', id);
   if (!thread) throw fail(404, 'Không tìm thấy trao đổi.');
+  return thread;
+}
+export function detail(id) {
   return {
-    ...thread,
+    ...getThread(id),
     messages: all(
       'SELECT id,parent_id,kind,body,sent_at,created_at FROM messages WHERE thread_id=? ORDER BY id',
       id,
@@ -123,12 +126,14 @@ export function saveAnalysis(
   target,
   records,
   fingerprint,
-  { result, model, inputTokens, outputTokens },
+  { title, result, model, inputTokens, outputTokens },
 ) {
-  if (!one('SELECT id FROM threads WHERE id=?', thread.id)) throw fail(404, 'Trao đổi đã được xóa.');
-  const id = Number(
-    one(
-      'INSERT INTO analyses(thread_id,target_id,fingerprint,preference,sources,revision,result,model,input_tokens,output_tokens,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(thread_id,fingerprint) DO UPDATE SET result=excluded.result, model=excluded.model, input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens, created_at=excluded.created_at RETURNING id',
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const updated = run('UPDATE threads SET title=? WHERE id=?', title, thread.id);
+    if (!updated.changes) throw fail(404, 'Trao đổi đã được xóa.');
+    run(
+      'INSERT INTO analyses(thread_id,target_id,fingerprint,preference,sources,revision,result,model,input_tokens,output_tokens,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(thread_id,fingerprint) DO UPDATE SET result=excluded.result, model=excluded.model, input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens, created_at=excluded.created_at',
       thread.id,
       target.id,
       fingerprint,
@@ -140,7 +145,12 @@ export function saveAnalysis(
       inputTokens,
       outputTokens,
       now(),
-    ).id,
-  );
-  return unpack(one('SELECT * FROM analyses WHERE id=?', id));
+    );
+    const saved = cachedAnalysis(thread.id, fingerprint);
+    db.exec('COMMIT');
+    return saved;
+  } catch (err) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw err;
+  }
 }

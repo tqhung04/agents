@@ -23,6 +23,8 @@ Ghi mục đích chính của tin đích vào `intent`. Đọc lời nhắn đ�
 
 ## Trả kết quả
 
+Đặt `tieu_de_vi` là một cụm 3–8 từ tiếng Việt nêu chủ đề cụ thể của cuộc trao đổi dựa trên các tin được chọn. Ví dụ “Ước tính lợi nhuận dự án”. Bỏ lời chào, nhãn “Tóm tắt”, chi tiết ghi chú riêng và dấu chấm cuối. Chỉ giữ mã ticket nếu cần để nhận ra chủ đề và mã đó có trong nguồn trích của tóm tắt.
+
 Trả JSON theo schema. Viết `tom_tat_vi` bằng 1–3 câu tiếng Việt. Trong `viec_can_lam_vi`, ưu tiên 1–3 bước còn lại khi có việc. Phân biệt hạn phản hồi với hạn hoàn thành. Giữ cách nói thời gian tương đối nếu chưa rõ mốc. Để danh sách bước hoặc `can_lam_ro_vi` trống nếu không cần.
 
 Viết nháp từ phía người nhận, 1–2 câu theo ngôn ngữ và mức lịch sự của lời nhắn chính. Điền mã ISO viết thường vào `reply.language`. Tin tiếng Việt xen thuật ngữ Nhật vẫn dùng giọng Việt tự nhiên.
