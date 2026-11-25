@@ -86,6 +86,12 @@ test('conversation context, evidence checks, language selection, cache and persi
   assert.equal(initialCalls.length, 1);
   assert.equal(initialCalls[0].model, null);
   assert.equal(initialCalls[0].effort, 'low');
+  const skill = await readFile(
+    new URL('../skill/analyze-chatwork-message/SKILL.md', import.meta.url), 'utf8',
+  );
+  const skillBody = skill.split(/^---\r?$/mu).slice(2).join('---').trim();
+  assert.ok(skillBody);
+  assert.equal(initialCalls[0].instructions, skillBody);
   assert.equal((await post(path + '/analyze', { ...params, source_ids: [aid, bid] })).status, 400);
   assert.equal((await post(path + '/analyze', { ...params, target_id: bid })).status, 400);
   const add = {
@@ -199,6 +205,7 @@ test('conversation context, evidence checks, language selection, cache and persi
     assert.equal(added.data.messages[1].body, related);
     const source = [{ id: target, quote: url }];
     const output = {
+      intent: 'link_review',
       tom_tat_vi: [{ tieng_viet: 'Người gửi nhờ bạn kiểm tra ticket OPS-1042.', evidence: source }],
       viec_can_lam_vi: [
         { tieng_viet: 'Mở bình luận 90217 trong [ticket](' + url + ').', evidence: source },
@@ -240,6 +247,36 @@ test('conversation context, evidence checks, language selection, cache and persi
       [original, related],
     );
     assert.ok(logged.at(-1).input.records.every((m) => !Object.hasOwn(m, 'excerpts')));
+    await fault('');
+  });
+
+  await t.test('plain multiline discussions reach Codex verbatim and retain optional suggestions', async () => {
+    const topic = 'tính toán 利益 dự kiến cho các dự án khó vl.';
+    const body = topic + '\n:(\ntoàn bịa';
+    const created = await post('/api/threads', { body, request_id: 'plain-discussion' });
+    assert.equal(created.status, 201);
+    const target = created.data.messages[0].id;
+    const evidence = [{ id: target, quote: topic }];
+    const suggestion = 'Có thể đối chiếu chi phí thực tế của dự án tương tự.';
+    const draft = 'Hay mình thử lấy một dự án cũ làm mốc cho dễ ước tính?';
+    await fault(JSON.stringify({
+      intent: 'discussion',
+      tom_tat_vi: [{ tieng_viet: 'Người gửi thấy khó ước tính lợi nhuận dự án.', evidence }],
+      viec_can_lam_vi: [{ tieng_viet: suggestion, evidence }],
+      can_lam_ro_vi: [],
+      reply: { language: 'vi', status: 'suggested', draft, evidence },
+    }));
+    const route = '/api/threads/' + created.data.id;
+    const analyzed = await post(route + '/analyze', { target_id: target, source_ids: [target] });
+    assert.equal(analyzed.status, 200, analyzed.data.error);
+    const record = (await calls()).at(-1).input.records[0];
+    assert.deepEqual(record, { id: target, kind: 'incoming', parent_id: null, sent_at: null, body });
+    const saved = (await (await fetch(base + route)).json()).analysis.result;
+    assert.ok(!Object.hasOwn(saved, 'chatwork'));
+    assert.equal(saved.language, 'vi');
+    assert.equal(saved.intent, 'discussion');
+    assert.equal(saved.reply.text, draft);
+    assert.deepEqual(saved.steps, [{ text: suggestion, evidence }]);
     await fault('');
   });
 

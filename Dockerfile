@@ -7,6 +7,7 @@ RUN mkdir -p /data /home/node/.codex && chown node:node /data /home/node/.codex 
 COPY --chmod=755 bin/tomo-login-key /usr/local/bin/tomo-login-key
 WORKDIR /app
 COPY *.mjs ./
+COPY skill/ ./skill/
 COPY public/ ./public/
 USER node
 EXPOSE 8765

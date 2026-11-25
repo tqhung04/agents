@@ -183,6 +183,18 @@ function resultPart(title, items, ordered = false) {
     '></section>'
   );
 }
+const intentLabels = {
+  link_review: 'Nhờ kiểm tra liên kết', discussion: 'Trao đổi', fyi: 'Chia sẻ thông tin',
+  request: 'Câu hỏi hoặc yêu cầu', unclear: 'Chưa rõ mục đích',
+};
+function tokenUsageText({ input_tokens: input, output_tokens: output }) {
+  // A successful analysis with two zero counters means Codex supplied no usage.
+  if (![input, output].every(n => Number.isSafeInteger(n) && n >= 0) || input + output === 0) {
+    return 'Chưa có số liệu token.';
+  }
+  const format = new Intl.NumberFormat('vi-VN').format;
+  return `Tổng ${format(input + output)} token · ${format(input)} đầu vào · ${format(output)} đầu ra`;
+}
 function resultView() {
   const a = state.analysis;
   if (
@@ -200,9 +212,13 @@ function resultView() {
     );
   const r = a.result,
     draft = r.reply;
+  const discussion = r.intent === 'discussion';
+  const intentLabel = intentLabels[r.intent];
   return (
+    (intentLabel ? '<p class="hint">' + esc(intentLabel) + '</p>' : '') +
     resultPart('Tóm tắt tiếng Việt', r.summary) +
-    '<section class="result-section"><h3>Nháp trả lời · ' +
+    '<section class="result-section"><h3>' +
+    (discussion && draft.status === 'suggested' ? 'Nháp trả lời (tùy chọn)' : 'Nháp trả lời') + ' · ' +
     esc(new Intl.DisplayNames(['vi'], { type: 'language' }).of(r.language)) +
     '</h3>' +
     (draft.status === 'suggested'
@@ -220,11 +236,13 @@ function resultView() {
         '</p>') +
     sourceButtons(draft.evidence) +
     '</section>' +
-    (r.steps.length
-      ? resultPart('Việc cần làm', r.steps, true)
+    (discussion || r.steps.length
+      ? resultPart(discussion ? 'Hướng có thể thử' : 'Việc cần làm', r.steps, !discussion)
       : '<section class="result-section"><h3>Việc cần làm</h3><p class="hint">Chưa có bước tiếp theo được đề xuất.</p></section>') +
     resultPart('Cần làm rõ', r.clarify) +
-    '<div class="meta spacer">' +
+    '<div class="meta spacer"><div>' +
+    tokenUsageText(a) +
+    '</div>' +
     esc(a.model) +
     ' · ' +
     a.sources.length +
@@ -369,7 +387,7 @@ async function doAnalysis() {
     });
     if (state.thread?.id === t.id && state.focus === target) {
       state.analysis = res.analysis;
-      state.notice = res.cached ? 'Đã dùng kết quả đã lưu cho cùng nội dung.' : '';
+      state.notice = res.cached ? 'Dùng lại kết quả đã lưu · 0 token mới.' : '';
     }
   } catch (e) {
     if (state.thread?.id === t.id) state.notice = e.message;

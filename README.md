@@ -29,10 +29,17 @@ Kiểm tra đăng nhập bằng `docker compose exec app codex login status`. Đ
 | `public/index.html`, `public/app.js`, `public/style.css` | Trình duyệt | Nhập tin, tìm trao đổi, chọn tin cần trả lời, thêm câu thực tế đã gửi, xem và sao chép nháp. |
 | `server.mjs` | Node.js trong container | Nhận HTTP, kiểm tra yêu cầu và đăng nhập, điều phối phân tích, gộp các yêu cầu trùng đang chạy. |
 | `store.mjs` | Node.js và SQLite | Lưu hội thoại, quan hệ tin cha–con, các lần phân tích và trích dẫn. Tên hội thoại mới lấy từ đầu tin nhắn. |
-| `agent.mjs` | Node.js | Gửi nguyên văn các tin được chọn, tạo chỉ dẫn và JSON schema cho AI, kiểm tra cấu trúc, ngôn ngữ và trích dẫn trong kết quả. |
+| [skill/analyze-chatwork-message/SKILL.md](skill/analyze-chatwork-message/SKILL.md) | Codex | Hướng dẫn cách đọc trao đổi, tóm tắt bằng tiếng Việt, soạn nháp và trích dẫn nguồn. |
+| `agent.mjs` | Node.js | Nạp skill, gửi nguyên văn các tin được chọn và JSON schema cho AI, kiểm tra cấu trúc, ngôn ngữ và trích dẫn trong kết quả. |
 | `codex.mjs` | Node.js gọi Codex CLI qua stdin/stdout | Kiểm tra cấu hình đăng nhập, mở phiên tạm cho một lần suy luận, chuyển lỗi xác thực và hạn mức thành thông báo tiếng Việt. |
 | Model mà tài khoản Codex được phép dùng | OpenAI | Đọc tin đích và các tin liên quan, tóm tắt, viết nháp, đề xuất bước còn lại và trích nguyên văn căn cứ. |
 | `compose.yaml`, `Dockerfile`, `bin/tomo-login-key` | Docker | Chạy dịch vụ, gắn volume dữ liệu và đăng nhập, nhận key trực tiếp ở Terminal. |
+
+Để đổi cách Agent phân tích hoặc giọng bản nháp, sửa hướng dẫn trong `skill/analyze-chatwork-message/SKILL.md` rồi chạy `docker compose up -d --build app`. Tomo đọc hướng dẫn khi khởi động. Khi bạn bấm **Phân tích**, Tomo sẽ tính lại kết quả nếu nội dung hướng dẫn đã thay đổi.
+
+## Dán tin từ Chatwork
+
+Dán nguyên văn phần nội dung vào ô **Tin nhắn nhận được** rồi bấm **Phân tích**. Bạn có thể dán các dòng ngắn liên tiếp cùng một lần. Tomo giữ xuống dòng và biểu cảm. AI đọc các dòng trong ngữ cảnh, tóm tắt bằng tiếng Việt và soạn nháp theo ngôn ngữ chính. Với trao đổi nêu một khó khăn cụ thể, phần **Hướng có thể thử** đưa ra vài gợi ý để bạn cân nhắc.
 
 ## Một lần phân tích diễn ra thế nào?
 
@@ -68,4 +75,4 @@ Sau khi sửa `.env`, chạy `docker compose up -d app` để áp dụng. Xem ha
 
 ## Kiểm thử
 
-Dùng Node.js 22.23 trở lên để chạy `node --test test/memory.test.mjs`. Bộ kiểm thử dùng dữ liệu và CLI mô phỏng trong thư mục tạm để kiểm tra trường hợp thiếu hoặc sai thông tin đăng nhập, nguồn trích dẫn, nháp theo ngôn ngữ tin đích, tin thực tế đã gửi, cache và lịch sử sau khi khởi động lại.
+Dùng Node.js 22.23 trở lên để chạy `node --test test/*.test.mjs`. Bộ kiểm thử dùng dữ liệu và CLI mô phỏng trong thư mục tạm để kiểm tra luồng dán văn bản nhiều dòng, đăng nhập, trích dẫn, ngôn ngữ bản nháp, tin thực tế đã gửi, cache và lịch sử sau khi khởi động lại.

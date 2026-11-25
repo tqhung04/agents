@@ -11,20 +11,19 @@ const staticFiles = new Map([
   ['/', 'index.html'],
   ['/app.js', 'app.js'],
   ['/style.css', 'style.css'],
-  ['/mark.svg', 'mark.svg'],
 ]);
 const mime = {
   html: 'text/html; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
   css: 'text/css; charset=utf-8',
-  svg: 'image/svg+xml',
 };
 const inflight = new Map();
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 
 function json(res, status, data) {
+  const body = JSON.stringify(data);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify(data));
+  res.end(body);
 }
 async function requestData(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json')
@@ -92,10 +91,18 @@ const server = http.createServer(async (req, res) => {
       throw fail(403, 'Chỉ truy cập bằng địa chỉ localhost.');
     const path = new URL(req.url, 'http://localhost').pathname;
     if (req.method === 'GET') {
+      if (path === '/favicon.ico') return res.writeHead(204).end();
       if (staticFiles.has(path)) {
         const file = staticFiles.get(path);
+        let body;
+        try {
+          body = readFileSync(resolve(publicRoot, file));
+        } catch (err) {
+          if (err.code === 'ENOENT') throw fail(404, 'Không tìm thấy tệp giao diện.');
+          throw err;
+        }
         res.writeHead(200, { 'Content-Type': mime[file.split('.').at(-1)] });
-        return res.end(readFileSync(resolve(publicRoot, file)));
+        return res.end(body);
       }
       if (path === '/health') return json(res, 200, { ok: true });
       if (path === '/api/status') return json(res, 200, { state: (await credentials()).state });

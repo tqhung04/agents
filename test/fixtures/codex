@@ -10,6 +10,7 @@ if (process.argv[2] !== 'app-server') process.exit(2);
 const send = (msg) => console.log(JSON.stringify(msg));
 const notify = (method, params) => send({ method, params: { threadId: 'thread', turnId: 'turn', ...params } });
 let requestedModel;
+let instructions;
 for await (const line of createInterface({ input: process.stdin })) {
   const {id, method, params} = JSON.parse(line);
   if (method === 'initialize') send({ id, result: {} });
@@ -19,6 +20,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.ephemeral, true);
     assert.equal(params.modelProvider, 'openai');
     requestedModel = params.model ?? null;
+    instructions = params.baseInstructions;
     send({ id, result: { thread: {id:'thread'}, model: requestedModel ?? 'test-model' } });
   }
   if (method === 'turn/start') {
@@ -26,7 +28,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.outputSchema.additionalProperties, false);
     const input = JSON.parse(params.input[0].text);
     const fault = readFileSync(join(home, 'fault'), 'utf8');
-    appendFileSync(join(home, 'calls'), JSON.stringify({ input, model: requestedModel, effort: params.effort }) + '\n');
+    appendFileSync(join(home, 'calls'), JSON.stringify({ input, model: requestedModel, effort: params.effort, instructions }) + '\n');
     send({ id, result: { turn: {id:'turn'} } });
     if (fault === 'rejected') {
       notify('error', {willRetry:false, error:{codexErrorInfo:'unauthorized',message:'confidential details'}});
@@ -51,6 +53,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     reply.language = language;
     if (reply.language === 'en') reply.draft = 'I will check.';
     const result = {
+      intent: 'request',
       tom_tat_vi: [{ tieng_viet: 'Người gửi cần xác nhận.', evidence: evidence(target) }],
       reply,
       viec_can_lam_vi: [],

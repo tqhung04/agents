@@ -1,5 +1,8 @@
 *
 !*.mjs
+!skill/
+!skill/analyze-chatwork-message/
+!skill/analyze-chatwork-message/SKILL.md
 !public/
 !public/**
 !bin/
