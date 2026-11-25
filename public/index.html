@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Tomo · Trợ lý tin nhắn</title>
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <aside id="sidebar">
+        <button id="new-thread" class="primary wide">＋ &nbsp; Trao đổi mới</button>
+        <label class="search"
+          ><span data-icon="search"></span
+          ><input id="search" type="search" placeholder="Tìm trao đổi" aria-label="Tìm trao đổi"
+        /></label>
+        <h2 class="nav-label">Lịch sử trao đổi</h2>
+        <nav id="threads" aria-label="Lịch sử trao đổi"></nav>
+      </aside>
+      <div id="scrim"></div>
+      <section class="right">
+        <header>
+          <button id="menu" class="icon-btn" aria-label="Mở danh sách trao đổi">
+            <span data-icon="menu"></span></button
+          ><span class="bar-title"><span data-icon="inbox"></span> Hộp thư</span
+          ><span class="separator">/</span><span id="crumb">Trao đổi mới</span
+          ><button class="model-status" id="model-status" title="Xem cách đăng nhập Codex">
+            Đang kiểm tra Codex
+          </button>
+        </header>
+        <main id="main"></main>
+      </section>
+    </div>
+    <dialog id="dialog"><div id="dialog-content"></div></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

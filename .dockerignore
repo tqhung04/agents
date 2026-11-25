@@ -1,0 +1,6 @@
+*
+!*.mjs
+!public/
+!public/**
+!bin/
+!bin/tomo-login-key

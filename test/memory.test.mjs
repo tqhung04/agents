@@ -1,0 +1,263 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm, readFile, writeFile, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+test('conversation context, evidence checks, language selection, cache and persistence', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'tomo-test-'));
+  await symlink(fileURLToPath(new URL('./fixtures/codex', import.meta.url)), join(dir, 'codex'));
+  const fault = (value) => writeFile(join(dir, 'fault'), value);
+  const calls = async () =>
+    (await readFile(join(dir, 'calls'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+  const authFile = join(dir, 'auth.json');
+  await fault('');
+  let child, base;
+  async function start(model = '', effort = '') {
+    child = spawn(process.execPath, [fileURLToPath(new URL('../server.mjs', import.meta.url))], {
+      env: {
+        ...process.env,
+        PORT: '0',
+        BIND: '127.0.0.1',
+        DATA_DIR: dir,
+        PATH: dir + ':' + process.env.PATH,
+        CODEX_HOME: dir,
+        TOMO_CODEX_MODEL: model,
+        TOMO_CODEX_REASONING_EFFORT: effort,
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const [data] = await Promise.race([
+      once(child.stdout, 'data'),
+      once(child, 'exit').then(() => {
+        throw Error('Server failed to start');
+      }),
+    ]);
+    base = 'http://127.0.0.1:' + String(data).trim().split(' ').at(-1);
+  }
+  async function stop() {
+    if (child && child.exitCode === null) {
+      const done = once(child, 'exit');
+      child.kill();
+      await done;
+    }
+    child = null;
+  }
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await start();
+  const post = async (path, body, extra = {}) => {
+    const r = await fetch(base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...extra },
+      body: JSON.stringify(body),
+    });
+    return { status: r.status, data: await r.json() };
+  };
+  const first = { title: 'Test', body: '今日中に確認できますか。', request_id: 'test-root-1' };
+  assert.equal((await (await fetch(base + '/api/status')).json()).state, 'missing');
+  assert.equal((await post('/api/threads', first)).status, 401);
+  await writeFile(authFile, 'test fixture');
+  const { data: a } = await post('/api/threads', first);
+  assert.equal(a.messages.length, 1);
+  assert.equal((await post('/api/threads', first)).data.id, a.id);
+  const { data: b } = await post('/api/threads', {
+    body: 'Bạn kiểm tra giúp mình nhé.',
+    request_id: 'test-root-2',
+  });
+  const path = '/api/threads/' + a.id,
+    aid = a.messages[0].id,
+    bid = b.messages[0].id;
+  const params = { target_id: aid, source_ids: [aid], language: 'auto' };
+  const firstRun = await post(path + '/analyze', params);
+  assert.equal(firstRun.status, 200);
+  assert.equal(firstRun.data.analysis.result.language, 'ja');
+  assert.equal(firstRun.data.analysis.result.reply.text, '確認して、改めてご連絡します。');
+  assert.equal((await post(path + '/analyze', params)).data.cached, true);
+  const initialCalls = await calls();
+  assert.equal(initialCalls.length, 1);
+  assert.equal(initialCalls[0].model, null);
+  assert.equal(initialCalls[0].effort, 'low');
+  assert.equal((await post(path + '/analyze', { ...params, source_ids: [aid, bid] })).status, 400);
+  assert.equal((await post(path + '/analyze', { ...params, target_id: bid })).status, 400);
+  const add = {
+    body: '　今日中に確認して連絡しました。\n\t',
+    kind: 'sent',
+    parent_id: aid,
+    request_id: 'test-sent-1',
+  };
+  assert.equal((await post(path + '/messages', { ...add, parent_id: bid })).status, 400);
+  assert.equal((await post(path + '/messages', add, { Origin: 'https://example.invalid' })).status, 403);
+  const { data: updated } = await post(path + '/messages', add);
+  assert.equal(updated.messages[1].body, add.body);
+  assert.equal((await post(path + '/messages', add)).data.messages.length, 2);
+  const sent = updated.messages[1].id;
+  const next = await post(path + '/analyze', { ...params, source_ids: [aid, sent] });
+  assert.equal(next.data.analysis.result.reply.status, 'already_answered');
+  assert.equal(next.data.analysis.result.reply.text, '');
+  assert.deepEqual(
+    (await calls()).at(-1).input.records.map((m) => m.kind),
+    ['incoming', 'sent'],
+  );
+  assert.equal((await calls()).at(-1).input.records[1].body, add.body);
+  const viPath = '/api/threads/' + b.id + '/analyze',
+    vi = { target_id: bid, source_ids: [bid], language: 'auto' };
+  for (const problem of ['source', 'analysis-language', 'draft-language']) {
+    await fault(problem);
+    assert.equal((await post(viPath, vi)).status, 422, problem);
+  }
+  await fault('invented-code');
+  const groundedVi = (await post(viPath, vi)).data.analysis.result;
+  assert.equal(groundedVi.language, 'vi');
+  assert.equal(groundedVi.reply.text, 'Để mình kiểm tra lại thông tin rồi báo bạn nhé.');
+  const known = (
+    await post('/api/threads', {
+      body: 'Mã phiếu là 123456. Bạn xác nhận giúp mình nhé.',
+      request_id: 'test-known-code',
+    })
+  ).data;
+  const knownId = known.messages[0].id;
+  const knownResult = await post('/api/threads/' + known.id + '/analyze', {
+    target_id: knownId,
+    source_ids: [knownId],
+    language: 'auto',
+  });
+  assert.equal(knownResult.data.analysis.result.reply.text, 'Mã phiếu của bạn là 123456.');
+  await fault('');
+  const statusThread = (
+    await post('/api/threads', { body: 'テストは完了しましたか？', request_id: 'test-bare-question' })
+  ).data;
+  const statusId = statusThread.messages[0].id;
+  await fault('reversed-request');
+  const status = await post('/api/threads/' + statusThread.id + '/analyze', {
+    target_id: statusId,
+    source_ids: [statusId],
+    language: 'auto',
+  });
+  assert.equal(status.data.analysis.result.reply.text, '確認して、改めてご連絡します。');
+  await fault('');
+  await stop();
+  await start();
+  const saved = await (await fetch(base + path)).json();
+  assert.equal(saved.messages.length, 2);
+  assert.equal(saved.analysis.result.reply.status, 'already_answered');
+  // The first inference after restart revalidates the account before allowing cached reads.
+  assert.equal((await post(path + '/analyze', params)).data.cached, false);
+  assert.equal(
+    (await post(path + '/analyze', { ...params, source_ids: [aid, sent] })).data.cached,
+    true,
+  );
+  assert.equal((await post(path + '/messages', { ...add, kind: 'note' })).status, 400);
+  await rm(authFile);
+  assert.equal((await post(path + '/analyze', params)).status, 401);
+  assert.equal((await (await fetch(base + path)).json()).messages.length, 2);
+  await writeFile(authFile, 'different invalid fixture credential');
+  await fault('rejected');
+  const rejected = await post(path + '/analyze', params);
+  assert.equal(rejected.status, 401);
+  assert.ok(!rejected.data.error.includes('confidential details'));
+  assert.equal((await (await fetch(base + '/api/status')).json()).state, 'rejected');
+  await writeFile(authFile, 'replacement fixture credential');
+  await fault('');
+  const englishThread = (
+    await post('/api/threads', { body: 'Can you check the file?', request_id: 'test-english-1' })
+  ).data;
+  const englishId = englishThread.messages[0].id;
+  const english = await post('/api/threads/' + englishThread.id + '/analyze', {
+    target_id: englishId,
+    source_ids: [englishId],
+    language: 'ja',
+  });
+  assert.equal(english.data.analysis.result.language, 'en');
+  assert.match(english.data.analysis.result.reply.text, /I will check/);
+
+  await t.test('original messages and a ticket reference printed inside a URL', async () => {
+    const url = 'https://tracker.example.test/view/OPS-1042#comment-90217';
+    const original = '　お疲れ様です。\r\n\r\n\t以下チケットをご確認ください。\r\n' + url + '  \n';
+    const created = await post('/api/threads', { body: original, request_id: 'verbatim-ticket' });
+    assert.equal(created.status, 201);
+    const thread = created.data;
+    assert.equal(thread.messages[0].body, original);
+    const route = '/api/threads/' + thread.id;
+    const target = thread.messages[0].id;
+    const related = '\t' + '補足文。'.repeat(1200) + '\r\nCafe\u0301  ';
+    const added = await post(route + '/messages', {
+      body: related,
+      kind: 'incoming',
+      parent_id: target,
+      request_id: 'verbatim-related',
+    });
+    assert.equal(added.status, 201);
+    assert.equal(added.data.messages[1].body, related);
+    const source = [{ id: target, quote: url }];
+    const output = {
+      tom_tat_vi: [{ tieng_viet: 'Người gửi nhờ bạn kiểm tra ticket OPS-1042.', evidence: source }],
+      viec_can_lam_vi: [
+        { tieng_viet: 'Mở bình luận 90217 trong [ticket](' + url + ').', evidence: source },
+      ],
+      can_lam_ro_vi: [],
+      reply: {
+        language: 'ja',
+        status: 'suggested',
+        draft: '承知しました。確認します。',
+        evidence: source,
+      },
+    };
+    const query = { target_id: target, source_ids: [target, added.data.saved_id] };
+    // A mistyped ticket or comment number, and a quote attributed to the wrong message, still fail.
+    for (const [id, comment, evidence] of [
+      ['OPS-104', '90217', source],
+      ['OPS-1042', '9021', source],
+      ['OPS-1042', '90217', [{ id: added.data.saved_id, quote: url }]],
+    ]) {
+      await fault(
+        JSON.stringify({
+          ...output,
+          tom_tat_vi: [
+            { tieng_viet: 'Kiểm tra ticket ' + id + ' ở bình luận ' + comment + '.', evidence },
+          ],
+        }),
+      );
+      assert.equal((await post(route + '/analyze', query)).status, 422);
+    }
+    await fault(JSON.stringify(output));
+    const before = (await calls()).length;
+    const analysis = await post(route + '/analyze', query);
+    assert.equal(analysis.status, 200, analysis.data.error);
+    assert.deepEqual(analysis.data.analysis.result.summary[0].evidence, source);
+    const logged = await calls();
+    assert.equal(logged.length, before + 1);
+    assert.deepEqual(
+      logged.at(-1).input.records.map((m) => m.body),
+      [original, related],
+    );
+    assert.ok(logged.at(-1).input.records.every((m) => !Object.hasOwn(m, 'excerpts')));
+    await fault('');
+  });
+
+  for (const [model, effort] of [
+    ['model-a', 'low'],
+    ['model-a', 'high'],
+    ['model-b', 'high'],
+  ]) {
+    await stop();
+    await start(model, effort);
+    // Authenticate this session on a different input before testing the persistent cache.
+    assert.equal((await post(viPath, vi)).status, 200);
+    const run = await post(path + '/analyze', params);
+    assert.equal(run.data.cached, false);
+    assert.equal(run.data.analysis.model, model);
+    const lastCall = (await calls()).at(-1);
+    assert.equal(lastCall.model, model);
+    assert.equal(lastCall.effort, effort);
+    assert.equal((await post(path + '/analyze', params)).data.cached, true);
+  }
+});

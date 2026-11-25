@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const home = process.env.CODEX_HOME;
+if (process.argv[2] === 'login') process.exit(0);
+if (process.argv[2] !== 'app-server') process.exit(2);
+const send = (msg) => console.log(JSON.stringify(msg));
+const notify = (method, params) => send({ method, params: { threadId: 'thread', turnId: 'turn', ...params } });
+let requestedModel;
+for await (const line of createInterface({ input: process.stdin })) {
+  const {id, method, params} = JSON.parse(line);
+  if (method === 'initialize') send({ id, result: {} });
+  if (method === 'account/read') send({ id, result: { account: { type: 'apiKey' } } });
+  if (method === 'thread/start') {
+    assert.deepEqual(params.environments, []);
+    assert.equal(params.ephemeral, true);
+    assert.equal(params.modelProvider, 'openai');
+    requestedModel = params.model ?? null;
+    send({ id, result: { thread: {id:'thread'}, model: requestedModel ?? 'test-model' } });
+  }
+  if (method === 'turn/start') {
+    assert.deepEqual(params.environments, []);
+    assert.equal(params.outputSchema.additionalProperties, false);
+    const input = JSON.parse(params.input[0].text);
+    const fault = readFileSync(join(home, 'fault'), 'utf8');
+    appendFileSync(join(home, 'calls'), JSON.stringify({ input, model: requestedModel, effort: params.effort }) + '\n');
+    send({ id, result: { turn: {id:'turn'} } });
+    if (fault === 'rejected') {
+      notify('error', {willRetry:false, error:{codexErrorInfo:'unauthorized',message:'confidential details'}});
+      continue;
+    }
+    const target = input.records.find((m) => m.id === input.target_id);
+    const sent = input.records.find((m) => m.kind === 'sent');
+    const evidence = (m) => [{ id: fault === 'source' ? -1 : m.id, quote: m.body }];
+    const language = /[ぁ-んァ-ヶ]/u.test(target.body) ? 'ja' : /[ạ-ỹđ]/iu.test(target.body) ? 'vi' : 'en';
+    const draftKey = 'draft';
+    const reply = sent
+      ? {
+          [draftKey]: sent.body,
+          status: 'already_answered',
+          evidence: evidence(sent),
+        }
+      : {
+          [draftKey]: language === 'ja' ? '今日中に確認できますか？' : 'Mình sẽ kiểm tra.',
+          status: 'suggested',
+          evidence: evidence(target),
+        };
+    reply.language = language;
+    if (reply.language === 'en') reply.draft = 'I will check.';
+    const result = {
+      tom_tat_vi: [{ tieng_viet: 'Người gửi cần xác nhận.', evidence: evidence(target) }],
+      reply,
+      viec_can_lam_vi: [],
+      can_lam_ro_vi: [],
+    };
+    if (fault === 'analysis-language') result.tom_tat_vi[0].tieng_viet = '確認してください。';
+    if (fault === 'draft-language') result.reply[draftKey] = 'I will check.';
+    if (fault === 'invented-code') result.reply[draftKey] = 'Mã phiếu của bạn là 123456.';
+    if (fault === 'reversed-request') result.reply[draftKey] = 'テストの完了状況を確認してください。';
+    notify('item/completed', {item:{type:'agentMessage', phase:'final_answer', text:fault.startsWith('{') ? fault : JSON.stringify(result)}});
+    notify('thread/tokenUsage/updated', {tokenUsage:{total:{inputTokens:12,outputTokens:11}}});
+    notify('turn/completed', {turn:{id:'turn',status:'completed'}});
+  }
+}

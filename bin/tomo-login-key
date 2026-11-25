@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+if ! test -t 0; then
+  exec codex login --with-api-key
+fi
+tty_mode=$(stty -g)
+trap 'stty "$tty_mode"' EXIT
+trap 'exit 1' HUP INT TERM
+stty -echo
+printf 'OpenAI API key (ẩn khi nhập): ' >&2
+IFS= read -r api_key
+stty "$tty_mode"
+printf '\n' >&2
+printf '%s\n' "$api_key" | codex login --with-api-key

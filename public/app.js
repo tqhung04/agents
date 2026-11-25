@@ -1,0 +1,521 @@
+'use strict';
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (value) =>
+  String(value ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+const paths = {
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+  inbox: '<path d="m3 14 3-9h12l3 9v5H3z"/><path d="M3 14h5l2 3h4l2-3h5"/>',
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  msg: '<path d="M4 5h16v12H9l-5 4z"/>',
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v13h5"/>',
+  spark: '<path d="m11 3 2.1 6.1L19 11l-5.9 2.1L11 19l-2.1-5.9L3 11l5.9-1.9zM19 2v4m-2-2h4"/>',
+};
+const icon = (name) => '<svg class="i" aria-hidden="true" viewBox="0 0 24 24">' + paths[name] + '</svg>';
+document.querySelectorAll('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+const state = {
+  threads: [],
+  thread: null,
+  focus: 0,
+  auth: 'checking',
+  sources: new Set(),
+  analysis: null,
+  busy: new Set(),
+  version: 0,
+  notice: '',
+};
+const typeLabels = { incoming: 'Tin nhận được', note: 'Thông tin bổ sung', sent: 'Tôi đã trả lời' };
+const fmtDate = (v) =>
+  new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(v));
+const uuid = () => crypto.randomUUID();
+const ids = () => state.thread?.messages.map((m) => m.id) || [];
+function notify(message) {
+  $('#toast').textContent = message;
+  clearTimeout(notify.timer);
+  notify.timer = setTimeout(() => ($('#toast').textContent = ''), 3200);
+}
+async function api(path, data) {
+  const opts =
+    data === undefined
+      ? {}
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
+  let response;
+  try {
+    response = await fetch(path, opts);
+  } catch {
+    throw Error('Mất kết nối với ứng dụng. Vui lòng thử lại.');
+  }
+  const result = await response.json();
+  if (!response.ok) {
+    if (response.status === 401) void checkModel();
+    throw Error(result.error || 'Yêu cầu chưa thành công.');
+  }
+  return result;
+}
+function drawNav() {
+  const needle = $('#search').value.toLocaleLowerCase('vi').trim();
+  const filtered = state.threads.filter((t) => t.title.toLocaleLowerCase('vi').includes(needle));
+  $('#threads').innerHTML =
+    filtered
+      .map(
+        (t) =>
+          '<button class="nav-item ' +
+          (state.thread?.id === t.id ? 'active' : '') +
+          '" data-open="' +
+          t.id +
+          '">' +
+          icon('msg') +
+          '<span><strong>' +
+          esc(t.title) +
+          '</strong><small>' +
+          t.count +
+          ' tin · ' +
+          esc(fmtDate(t.updated_at)) +
+          '</small></span></button>',
+      )
+      .join('') ||
+    '<span class="nav-note">' + (needle ? 'Không có kết quả.' : 'Chưa có trao đổi nào.') + '</span>';
+}
+async function refreshNav() {
+  state.threads = await api('/api/threads');
+  drawNav();
+}
+function navigate(id) {
+  const hash = id ? '#t/' + id : '#new';
+  if (location.hash !== hash) location.hash = hash;
+  else loadLocation();
+}
+async function loadLocation() {
+  const version = ++state.version;
+  document.body.classList.remove('menu-open');
+  $('#dialog').close();
+  const match = location.hash.match(/^#t\/(\d+)$/);
+  if (!match) {
+    state.thread = null;
+    state.analysis = null;
+    state.notice = '';
+    drawNav();
+    drawNew();
+    return;
+  }
+  try {
+    const t = await api('/api/threads/' + match[1]);
+    if (version !== state.version) return;
+    state.thread = t;
+    const latestIncoming = t.messages.filter((m) => m.kind === 'incoming').at(-1).id;
+    const previous = t.analysis && latestIncoming <= t.analysis.revision ? t.analysis : null;
+    state.focus = previous?.target_id ?? latestIncoming;
+    state.sources = new Set(
+      previous ? [...previous.sources, ...ids().filter((id) => id > previous.revision)] : ids(),
+    );
+    for (const message of t.messages) {
+      if (message.kind === 'note') state.sources.delete(message.id);
+    }
+    state.analysis = t.analysis;
+    state.notice = '';
+    drawNav();
+    drawThread();
+  } catch (e) {
+    if (version === state.version) {
+      notify(e.message);
+      navigate(0);
+    }
+  }
+}
+function panelTitle(name, text) {
+  return (
+    '<div class="card-head"><span class="icon-tile">' + icon(name) + '</span><h2>' + text + '</h2></div>'
+  );
+}
+function drawNew() {
+  $('#crumb').textContent = 'Trao đổi mới';
+  $('#main').innerHTML =
+    '<form id="create" class="card pad compose"><h1 class="compose-title"><label for="initial-body">Tin nhắn nhận được</label></h1>' +
+    '<textarea id="initial-body" required placeholder="Dán nội dung tin nhắn…"></textarea>' +
+    '<div class="inline-error" role="alert"></div><div class="actions"><button class="primary" type="submit" data-needs-auth>' +
+    icon('spark') +
+    ' Phân tích</button></div></form>';
+  updateAuthControls();
+}
+function sourceButtons(items) {
+  return (
+    '<span class="refs">' +
+    items
+      .map(
+        (r, i) =>
+          '<button class="ref" data-source="' +
+          r.id +
+          '" data-quote="' +
+          esc(r.quote) +
+          '" title="Xem căn cứ ' +
+          r.id +
+          '" aria-label="Xem trích dẫn từ tin ' +
+          r.id +
+          ', nguồn ' +
+          (i + 1) +
+          '">#' +
+          r.id +
+          '</button>',
+      )
+      .join('') +
+    '</span>'
+  );
+}
+function resultPart(title, items, ordered = false) {
+  if (!items.length) return '';
+  const tag = ordered ? 'ol' : 'ul';
+  return (
+    '<section class="result-section"><h3>' +
+    title +
+    '</h3><' +
+    tag +
+    '>' +
+    items.map((x) => '<li>' + esc(x.text) + sourceButtons(x.evidence) + '</li>').join('') +
+    '</' +
+    tag +
+    '></section>'
+  );
+}
+function resultView() {
+  const a = state.analysis;
+  if (
+    !a ||
+    a.target_id !== state.focus ||
+    a.sources.length !== state.sources.size ||
+    a.sources.some((id) => !state.sources.has(id))
+  )
+    return (
+      '<p class="empty-result">' +
+      (state.busy.has(state.thread.id)
+        ? ''
+        : 'Chọn Phân tích để xem tóm tắt, nháp trả lời và việc cần làm.') +
+      '</p>'
+    );
+  const r = a.result,
+    draft = r.reply;
+  return (
+    resultPart('Tóm tắt tiếng Việt', r.summary) +
+    '<section class="result-section"><h3>Nháp trả lời · ' +
+    esc(new Intl.DisplayNames(['vi'], { type: 'language' }).of(r.language)) +
+    '</h3>' +
+    (draft.status === 'suggested'
+      ? '<div class="draft" lang="' +
+        r.language +
+        '">' +
+        esc(draft.text) +
+        '</div><button class="quiet" id="copy">' +
+        icon('copy') +
+        ' Sao chép</button>'
+      : '<p>' +
+        (draft.status === 'already_answered'
+          ? 'Bạn đã trả lời yêu cầu này.'
+          : 'Tin này không cần phản hồi.') +
+        '</p>') +
+    sourceButtons(draft.evidence) +
+    '</section>' +
+    (r.steps.length
+      ? resultPart('Việc cần làm', r.steps, true)
+      : '<section class="result-section"><h3>Việc cần làm</h3><p class="hint">Chưa có bước tiếp theo được đề xuất.</p></section>') +
+    resultPart('Cần làm rõ', r.clarify) +
+    '<div class="meta spacer">' +
+    esc(a.model) +
+    ' · ' +
+    a.sources.length +
+    ' nguồn · ' +
+    esc(fmtDate(a.created_at)) +
+    '</div>'
+  );
+}
+function messageLabel(m) {
+  return '#' + m.id + ' · ' + m.body.replace(/\s+/g, ' ').slice(0, 45);
+}
+function drawThread() {
+  const t = state.thread;
+  if (!t) return;
+  $('#crumb').textContent = 'Chi tiết trao đổi';
+  const busy = state.busy.has(t.id);
+  const timeline = t.messages
+    .map(
+      (m) =>
+        '<article class="message ' +
+        m.kind +
+        '" id="msg-' +
+        m.id +
+        '"><div class="msg-head"><span class="id-chip">#' +
+        m.id +
+        '</span>' +
+        typeLabels[m.kind] +
+        ' <time title="' +
+        (m.sent_at ? 'Thời điểm gửi gốc' : 'Thời điểm nhập vào Tomo') +
+        '">' +
+        (m.sent_at ? 'Gửi ' : 'Nhập ') +
+        esc(fmtDate(m.sent_at || m.created_at)) +
+        '</time></div><div class="body">' +
+        esc(m.body) +
+        '</div>' +
+        (m.parent_id ? '<small class="meta">Liên quan đến #' + m.parent_id + '</small>' : '') +
+        '</article>',
+    )
+    .join('');
+  const targets = t.messages
+    .filter((m) => m.kind === 'incoming')
+    .map(
+      (m) =>
+        '<option value="' +
+        m.id +
+        '" ' +
+        (m.id === state.focus ? 'selected' : '') +
+        '>' +
+        esc(messageLabel(m)) +
+        '</option>',
+    )
+    .join('');
+  const checks = t.messages
+    .map(
+      (m) =>
+        '<label><input type="checkbox" data-context="' +
+        m.id +
+        '" ' +
+        (state.sources.has(m.id) ? 'checked' : '') +
+        ' ' +
+        (m.id === state.focus ? 'disabled' : '') +
+        '> ' +
+        esc(messageLabel(m)) +
+        '</label>',
+    )
+    .join('');
+  $('#main').innerHTML =
+    '<div class="intro"><h1 class="page-title">' +
+    esc(t.title) +
+    '</h1><p class="subtitle">' +
+    t.messages.length +
+    ' tin nhắn · Tạo ngày ' +
+    esc(new Date(t.created_at).toLocaleDateString('vi-VN')) +
+    '</p></div><div class="layout work-layout"><section class="card pad"><div class="split">' +
+    panelTitle('msg', 'Dòng trao đổi') +
+    '</div><div class="timeline">' +
+    timeline +
+    '</div><button id="add-message" class="secondary wide" data-needs-auth>＋ Thêm tin liên quan</button></section>' +
+    '<section class="card pad">' +
+    panelTitle('spark', 'Phân tích AI') +
+    '<div class="config"><label class="field">Tin cần trả lời<select class="control" id="focus">' +
+    targets +
+    '</select></label><details class="options" id="sources"><summary>Chọn nguồn (' +
+    state.sources.size +
+    '/' +
+    t.messages.length +
+    ')</summary><div class="checks">' +
+    checks +
+    '</div></details></div>' +
+    '<div class="actions"><button id="analyze" class="primary" data-needs-auth ' +
+    (busy ? 'disabled' : '') +
+    '>' +
+    icon('spark') +
+    ' Phân tích</button></div><div id="feedback" aria-live="polite">' +
+    (busy ? '<div class="busy-note">Đang phân tích bằng Codex…</div>' : '') +
+    (state.notice ? '<p class="notice">' + esc(state.notice) + '</p>' : '') +
+    '</div><div id="result">' +
+    resultView() +
+    '</div></section></div>';
+  updateAuthControls();
+}
+function openAdd() {
+  const t = state.thread,
+    opts = t.messages
+      .map((m) => '<option value="' + m.id + '">' + esc(messageLabel(m)) + '</option>')
+      .join('');
+  $('#dialog-content').innerHTML =
+    '<form id="add-form"><div class="split"><h2>Thêm tin liên quan</h2><button type="button" class="icon-btn" data-close aria-label="Đóng">✕</button></div><label for="kind" class="field">Loại tin</label><select class="control" id="kind"><option value="incoming">Tin nhận được</option><option value="sent">Tôi đã trả lời</option></select><label class="field" for="parent">Liên quan đến</label><select class="control" id="parent">' +
+    opts +
+    '</select><label class="field" for="new-body">Nội dung</label><textarea required id="new-body" placeholder="Dán nội dung thực tế…"></textarea>' +
+    '<div class="inline-error" role="alert"></div><div class="actions"><button type="button" class="secondary" data-close>Hủy</button><button class="primary">Lưu tin</button></div></form>';
+  $('#parent').value = String(state.focus);
+  $('#dialog').showModal();
+}
+function evidenceDialog(id, quote) {
+  const m = state.thread.messages.find((x) => x.id === id);
+  if (!m) return;
+  $('#dialog-content').innerHTML =
+    '<div class="split"><h2>Căn cứ từ tin #' +
+    id +
+    '</h2><button class="icon-btn" data-close aria-label="Đóng">✕</button></div><p class="hint">' +
+    typeLabels[m.kind] +
+    '</p><blockquote class="source-quote">' +
+    esc(quote) +
+    '</blockquote><div class="field">Toàn bộ tin nhắn</div><div class="body">' +
+    esc(m.body) +
+    '</div>';
+  $('#dialog').showModal();
+}
+async function doAnalysis() {
+  const t = state.thread;
+  if (!t || state.busy.has(t.id)) return;
+  const target = state.focus,
+    sources = [...state.sources];
+  state.busy.add(t.id);
+  state.notice = '';
+  drawThread();
+  try {
+    const res = await api('/api/threads/' + t.id + '/analyze', {
+      target_id: target,
+      source_ids: sources,
+    });
+    if (state.thread?.id === t.id && state.focus === target) {
+      state.analysis = res.analysis;
+      state.notice = res.cached ? 'Đã dùng kết quả đã lưu cho cùng nội dung.' : '';
+    }
+  } catch (e) {
+    if (state.thread?.id === t.id) state.notice = e.message;
+  } finally {
+    state.busy.delete(t.id);
+    if (state.thread?.id === t.id) drawThread();
+  }
+}
+function formBusy(form, on) {
+  form.dataset.sending = String(on);
+  form.querySelectorAll('button[type=submit],button.primary').forEach((b) => (b.disabled = on));
+  updateAuthControls();
+}
+document.addEventListener('submit', async (e) => {
+  if (!['create', 'add-form'].includes(e.target.id)) return;
+  e.preventDefault();
+  const form = e.target,
+    isNew = form.id === 'create';
+  const owner = state.thread?.id,
+    version = state.version;
+  const data = isNew
+    ? { body: $('#initial-body').value }
+    : {
+        kind: $('#kind').value,
+        parent_id: Number($('#parent').value),
+        body: $('#new-body').value,
+      };
+  const payload = JSON.stringify(data);
+  if (form.dataset.payload !== payload) {
+    form.dataset.key = uuid();
+    form.dataset.payload = payload;
+  }
+  formBusy(form, true);
+  try {
+    const t = await api(isNew ? '/api/threads' : '/api/threads/' + owner + '/messages', {
+      ...data,
+      request_id: form.dataset.key,
+    });
+    await refreshNav();
+    if (version !== state.version) return;
+    if (isNew) {
+      history.pushState(null, '', '#t/' + t.id);
+      await loadLocation();
+      if (state.thread?.id === t.id) await doAnalysis();
+    } else {
+      const previousIds = new Set(ids());
+      state.thread = t;
+      for (const id of ids()) if (!previousIds.has(id)) state.sources.add(id);
+      if (data.kind === 'incoming') state.focus = t.saved_id;
+      state.sources.add(state.focus);
+      state.notice = '';
+      $('#dialog').close();
+      drawThread();
+    }
+  } catch (err) {
+    $('.inline-error', form).textContent = err.message;
+  } finally {
+    formBusy(form, false);
+  }
+});
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.id === 'focus') {
+    state.focus = Number(el.value);
+    state.sources.add(state.focus);
+    state.notice = '';
+    drawThread();
+  }
+  if (el.dataset.context) {
+    const id = Number(el.dataset.context);
+    if (el.checked) state.sources.add(id);
+    else state.sources.delete(id);
+    $('#sources summary').textContent = 'Chọn nguồn (' + state.sources.size + '/' + ids().length + ')';
+    $('#result').innerHTML = resultView();
+  }
+});
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) {
+    if (e.target.id === 'scrim') document.body.classList.remove('menu-open');
+    return;
+  }
+  if (b.hasAttribute('data-close')) return $('#dialog').close();
+  if (b.dataset.open) return navigate(b.dataset.open);
+  if (b.dataset.source) return evidenceDialog(Number(b.dataset.source), b.dataset.quote);
+  if (b.id === 'model-status') return showLogin();
+  if (b.id === 'menu') document.body.classList.toggle('menu-open');
+  if (b.id === 'new-thread') navigate(0);
+  if (b.id === 'add-message') openAdd();
+  if (b.id === 'analyze') await doAnalysis();
+  if (b.id === 'copy') {
+    try {
+      await navigator.clipboard.writeText(state.analysis.result.reply.text);
+      notify('Đã sao chép bản nháp.');
+    } catch {
+      notify('Hãy chọn và sao chép nội dung bản nháp.');
+    }
+  }
+});
+$('#search').addEventListener('input', drawNav);
+window.addEventListener('hashchange', loadLocation);
+const authLabels = {
+  checking: 'Đang kiểm tra Codex',
+  configured: 'Codex đã cấu hình',
+  missing: 'Đăng nhập Codex',
+  rejected: 'Đăng nhập lại Codex',
+  unavailable: 'Codex chưa kết nối',
+};
+function updateAuthControls() {
+  document.querySelectorAll('[data-needs-auth]').forEach((button) => {
+    button.disabled =
+      state.auth !== 'configured' ||
+      button.form?.dataset.sending === 'true' ||
+      (button.id === 'analyze' && state.busy.has(state.thread?.id));
+    button.title = state.auth === 'configured' ? '' : 'Chọn nút đăng nhập Codex ở góc trên.';
+  });
+}
+function showLogin() {
+  $('#dialog-content').innerHTML =
+    '<div class="split"><h2>Kết nối Codex</h2><button type="button" class="icon-btn" data-close aria-label="Đóng">✕</button></div>' +
+    '<p>Trong Terminal, mở thư mục <code>/Users/hung/tools/tomo-agent</code> và chạy một trong hai lệnh.</p>' +
+    '<h3>Tài khoản ChatGPT</h3><pre>docker compose exec app codex login --device-auth</pre>' +
+    '<p>Mở liên kết và nhập mã mà Codex hiển thị.</p>' +
+    '<h3>OpenAI API key</h3><pre>docker compose exec app tomo-login-key</pre>' +
+    '<p>Dán key ở Terminal rồi nhấn Enter. Khi phân tích, nội dung các tin đã chọn sẽ được gửi đến OpenAI.</p>' +
+    '<div class="actions"><button class="secondary" data-close>Đóng</button></div>';
+  $('#dialog').showModal();
+}
+let statusTimer,
+  statusRequest = 0;
+async function checkModel() {
+  const request = ++statusRequest;
+  clearTimeout(statusTimer);
+  let status = 'unavailable';
+  try {
+    status = (await api('/api/status')).state;
+  } catch {}
+  if (request !== statusRequest) return;
+  state.auth = status;
+  const el = $('#model-status');
+  el.classList.toggle('ready', status === 'configured');
+  el.textContent = authLabels[status] || authLabels.unavailable;
+  updateAuthControls();
+  statusTimer = setTimeout(checkModel, status === 'configured' ? 60000 : 10000);
+}
+window.addEventListener('focus', checkModel);
+refreshNav().catch((e) => notify(e.message));
+loadLocation();
+checkModel();
