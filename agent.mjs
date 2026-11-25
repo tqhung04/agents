@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { fail, generate, model, reasoningEffort } from './codex.mjs';
+import { publicTopic } from './research.mjs';
 
 const skillFile = new URL('./skill/analyze-chatwork-message/SKILL.md', import.meta.url);
 const skillInstructions = readFileSync(skillFile, 'utf8')
@@ -34,6 +35,8 @@ function schemaFor(input) {
     tieu_de_vi: str,
     intent: enumOf(...intents),
     tom_tat_vi: arr(item),
+    goc_nhin_vi: arr(item),
+    chu_de_tra_cuu: str,
     viec_can_lam_vi: arr(item),
     can_lam_ro_vi: arr(item),
     reply: obj({
@@ -114,6 +117,7 @@ function validOutput(result, input, targetText) {
     return false;
   if (
     !validItems(result.summary, 1, 3) ||
+    !validItems(result.insights, 0, 2) ||
     !validItems(result.steps, 0, 5) ||
     !validItems(result.clarify, 0, 3)
   )
@@ -165,6 +169,7 @@ function repeatsRequest(original, draft) {
 // recipient's voice until they supply a note or an actual answer.
 function groundStandaloneReply(result, input, targetText) {
   if (
+    ['discussion', 'fyi'].includes(result.intent) ||
     !['ja', 'vi'].includes(result.language) ||
     result.reply.status !== 'suggested' ||
     input.records.length !== 1
@@ -292,10 +297,13 @@ export async function analyze({ input, serialized }, scope) {
       proposedTitle = raw.tieu_de_vi;
       const vietnameseItems = (items) =>
         items.map((item) => ({ text: item.tieng_viet, evidence: item.evidence }));
+      const explore = raw.intent === 'discussion' || raw.intent === 'fyi';
       result = {
         intent: raw.intent,
         language: raw.reply.language,
         summary: vietnameseItems(raw.tom_tat_vi),
+        insights: explore ? vietnameseItems(raw.goc_nhin_vi || []) : [],
+        researchTopic: explore ? publicTopic(raw.chu_de_tra_cuu) : '',
         steps: vietnameseItems(raw.viec_can_lam_vi),
         clarify: vietnameseItems(raw.can_lam_ro_vi),
         reply: {
@@ -312,8 +320,8 @@ export async function analyze({ input, serialized }, scope) {
       feedback = 'Kết quả AI chưa đúng ngôn ngữ, định dạng hoặc chưa trích nguyên văn từ đúng tin.';
       continue;
     }
-    const claims = [...result.summary, ...result.steps, ...result.clarify];
-    if (!['ja', 'vi'].includes(result.language)) claims.push(result.reply);
+    const claims = [...result.summary, ...result.insights, ...result.steps, ...result.clarify];
+    if (!['ja', 'vi'].includes(result.language) || ['discussion', 'fyi'].includes(result.intent)) claims.push(result.reply);
     if (!claims.every(supportedValues)) {
       feedback = 'Kết quả AI có số, mã hoặc liên kết chưa khớp với đoạn được trích dẫn.';
       continue;

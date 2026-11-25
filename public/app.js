@@ -24,6 +24,7 @@ const state = {
   analysis: null,
   busy: new Set(),
   savingStatus: new Set(),
+  researching: new Set(),
   version: 0,
   notice: '',
 };
@@ -209,6 +210,31 @@ function tokenUsageText({ input_tokens: input, output_tokens: output }) {
   const format = new Intl.NumberFormat('vi-VN').format;
   return `Tổng ${format(input + output)} token · ${format(input)} đầu vào · ${format(output)} đầu ra`;
 }
+function researchView(analysis) {
+  const research = analysis.research;
+  const busy = state.researching.has(analysis.id);
+  const options = research?.options || [];
+  const links = options.map((item) => {
+    const url = URL.parse(item.source_url);
+    if (url?.protocol !== 'https:') return '';
+    return '<li><strong>' + esc(item.name) + '</strong><p>' + esc(item.fit) + '</p><p>' +
+      esc(item.trial) + '</p>' + (item.limit ? '<p>' + esc(item.limit) + '</p>' : '') +
+      '<a href="' + esc(url.href) + '" target="_blank" rel="noopener noreferrer">' +
+      esc(item.source_title) + ' · ' + esc(url.hostname) + '</a></li>';
+  }).join('');
+  const report = research ? '<h3>Công cụ và phương pháp đã tra cứu</h3><p class="hint">' +
+    esc(research.topic) + ' · ' + esc(fmtDate(research.checkedAt)) + '</p>' +
+    (links ? '<ul>' + links + '</ul>' : '<p>Chưa có nguồn web đủ căn cứ cho chủ đề này.</p>') +
+    '<p class="meta">' + esc(tokenUsageText(research)) + ' · ' + esc(research.model) + '</p>' : '';
+  return '<section class="result-section research">' + report +
+    '<details' + (busy ? ' open' : '') + '><summary>Tra cứu công cụ hiện tại</summary>' +
+    '<form id="research-form"><label class="field" for="research-topic">Chủ đề công khai gửi cho công cụ tìm kiếm</label>' +
+    '<input class="control" id="research-topic" required maxlength="180" placeholder="Nhập từ khóa công khai" value="' +
+    esc(research?.topic || analysis.result.researchTopic || '') +
+    '"><p class="hint">Bạn có thể sửa từ khóa trước khi tra cứu.</p><div class="inline-error" role="alert"></div>' +
+    '<div class="actions"><button class="secondary" type="submit" data-needs-auth' + (busy ? ' disabled' : '') + '>' +
+    (busy ? 'Đang tra cứu…' : 'Tra cứu') + '</button></div></form></details></section>';
+}
 function resultView() {
   const a = state.analysis;
   if (
@@ -226,13 +252,14 @@ function resultView() {
     );
   const r = a.result,
     draft = r.reply;
-  const discussion = r.intent === 'discussion';
+  const explore = r.intent === 'discussion' || r.intent === 'fyi';
   const intentLabel = intentLabels[r.intent];
   return (
     (intentLabel ? '<p class="hint">' + esc(intentLabel) + '</p>' : '') +
     resultPart('Tóm tắt tiếng Việt', r.summary) +
+    (explore ? resultPart('Điểm đáng chú ý', r.insights || []) + resultPart('Hướng có thể thử', r.steps) : '') +
     '<section class="result-section"><h3>' +
-    (discussion && draft.status === 'suggested' ? 'Nháp trả lời (tùy chọn)' : 'Nháp trả lời') + ' · ' +
+    (explore && draft.status === 'suggested' ? 'Nháp trả lời (tùy chọn)' : 'Nháp trả lời') + ' · ' +
     esc(new Intl.DisplayNames(['vi'], { type: 'language' }).of(r.language)) +
     '</h3>' +
     (draft.status === 'suggested'
@@ -250,9 +277,8 @@ function resultView() {
         '</p>') +
     sourceButtons(draft.evidence) +
     '</section>' +
-    (discussion || r.steps.length
-      ? resultPart(discussion ? 'Hướng có thể thử' : 'Việc cần làm', r.steps, !discussion)
-      : '<section class="result-section"><h3>Việc cần làm</h3><p class="hint">Chưa có bước tiếp theo được đề xuất.</p></section>') +
+    (explore ? '' : r.steps.length ? resultPart('Việc cần làm', r.steps, true) :
+      '<section class="result-section"><h3>Việc cần làm</h3><p class="hint">Chưa có bước tiếp theo được đề xuất.</p></section>') +
     resultPart('Cần làm rõ', r.clarify) +
     '<div class="meta spacer"><div>' +
     tokenUsageText(a) +
@@ -262,7 +288,7 @@ function resultView() {
     a.sources.length +
     ' nguồn · ' +
     esc(fmtDate(a.created_at)) +
-    '</div>'
+    '</div>' + (explore ? researchView(a) : '')
   );
 }
 function messageLabel(m) {
@@ -452,7 +478,45 @@ function formBusy(form, on) {
   form.querySelectorAll('button[type=submit],button.primary').forEach((b) => (b.disabled = on));
   updateAuthControls();
 }
+async function submitResearch(form) {
+  const analysis = state.analysis;
+  if (!analysis || state.researching.has(analysis.id)) return;
+  const input = $('#research-topic', form);
+  const topic = input.value;
+  const previousResearch = analysis.research;
+  const button = $('button', form);
+  state.researching.add(analysis.id);
+  input.readOnly = true;
+  button.disabled = true;
+  button.textContent = 'Đang tra cứu…';
+  $('.inline-error', form).textContent = '';
+  try {
+    const res = await api('/api/threads/' + state.thread.id + '/research', { analysis_id: analysis.id, topic });
+    if (state.analysis?.id === analysis.id) {
+      state.analysis.research = res.research;
+      if (res.cached) notify('Dùng lại kết quả tra cứu trong 24 giờ · 0 token mới.');
+    }
+  } catch (err) {
+    if (form.isConnected) $('.inline-error', form).textContent = err.message;
+    else notify(err.message);
+  } finally {
+    state.researching.delete(analysis.id);
+    if (state.analysis?.id === analysis.id) {
+      if (state.analysis.research !== previousResearch) $('#result').innerHTML = resultView();
+      const currentButton = $('#research-form button');
+      if (currentButton) {
+        currentButton.textContent = 'Tra cứu';
+        $('#research-topic').readOnly = false;
+      }
+      updateAuthControls();
+    }
+  }
+}
 document.addEventListener('submit', async (e) => {
+  if (e.target.id === 'research-form') {
+    e.preventDefault();
+    return submitResearch(e.target);
+  }
   if (!['create', 'add-form'].includes(e.target.id)) return;
   e.preventDefault();
   const form = e.target,
@@ -513,6 +577,7 @@ document.addEventListener('change', (e) => {
     else state.sources.delete(id);
     $('#sources summary').textContent = 'Chọn nguồn (' + state.sources.size + '/' + ids().length + ')';
     $('#result').innerHTML = resultView();
+    updateAuthControls();
   }
 });
 document.addEventListener('click', async (e) => {
@@ -554,6 +619,7 @@ function updateAuthControls() {
     button.disabled =
       state.auth !== 'configured' ||
       button.form?.dataset.sending === 'true' ||
+      (button.form?.id === 'research-form' && state.researching.has(state.analysis?.id)) ||
       (button.id === 'analyze' && state.busy.has(state.thread?.id));
     button.title = state.auth === 'configured' ? '' : 'Chọn nút đăng nhập Codex ở góc trên.';
   });

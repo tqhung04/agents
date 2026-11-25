@@ -519,6 +519,19 @@ summary {
   margin: 5px 0;
   overflow-wrap: anywhere;
 }
+.research li + li {
+  margin-top: 14px;
+}
+.research li p {
+  margin: 4px 0;
+}
+.research a {
+  color: var(--violet);
+  overflow-wrap: anywhere;
+}
+.research summary {
+  font-weight: 600;
+}
 .refs {
   display: inline-flex;
   flex-wrap: wrap;

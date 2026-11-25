@@ -14,6 +14,7 @@ db.exec(
     'CREATE INDEX IF NOT EXISTS message_thread ON messages(thread_id,id)',
     'CREATE TABLE IF NOT EXISTS analyses (id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE, target_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL, preference TEXT NOT NULL, sources TEXT NOT NULL, revision INTEGER NOT NULL, result TEXT NOT NULL, model TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(thread_id,fingerprint))',
     'CREATE INDEX IF NOT EXISTS analysis_thread ON analyses(thread_id,revision,id)',
+    'CREATE TABLE IF NOT EXISTS analysis_research (analysis_id INTEGER PRIMARY KEY REFERENCES analyses(id) ON DELETE CASCADE, result TEXT NOT NULL)',
   ].join(';\n'),
 );
 const now = () => new Date().toISOString();
@@ -47,7 +48,18 @@ function validatedMessage(data) {
   return { body, sentAt: data.sent_at || null };
 }
 function unpack(row) {
-  return row ? { ...row, result: JSON.parse(row.result), sources: JSON.parse(row.sources) } : null;
+  if (!row) return null;
+  const research = one('SELECT result FROM analysis_research WHERE analysis_id=?', row.id);
+  return { ...row, result: JSON.parse(row.result), sources: JSON.parse(row.sources), research: research ? JSON.parse(research.result) : null };
+}
+export function getAnalysis(threadId, analysisId) {
+  const analysis = unpack(one('SELECT * FROM analyses WHERE thread_id=? AND id=?', threadId, analysisId));
+  if (!analysis) throw fail(404, 'Không tìm thấy lần phân tích trong hội thoại.');
+  return analysis;
+}
+export function saveResearch(analysisId, result) {
+  run('INSERT INTO analysis_research(analysis_id,result) VALUES(?,?) ON CONFLICT(analysis_id) DO UPDATE SET result=excluded.result',
+    analysisId, JSON.stringify(result));
 }
 export function getThread(id) {
   const thread = one('SELECT id,title,status,created_at FROM threads WHERE id=?', id);

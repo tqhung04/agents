@@ -26,7 +26,6 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'turn/start') {
     assert.deepEqual(params.environments, []);
     assert.equal(params.outputSchema.additionalProperties, false);
-    assert.ok(params.outputSchema.required.includes('tieu_de_vi'));
     const input = JSON.parse(params.input[0].text);
     const fault = readFileSync(join(home, 'fault'), 'utf8');
     appendFileSync(join(home, 'calls'), JSON.stringify({ input, model: requestedModel, effort: params.effort, instructions }) + '\n');
@@ -35,6 +34,21 @@ for await (const line of createInterface({ input: process.stdin })) {
       notify('error', {willRetry:false, error:{codexErrorInfo:'unauthorized',message:'confidential details'}});
       continue;
     }
+    if (params.outputSchema.required.includes('options')) {
+      assert.ok(process.argv.includes('web_search="live"'));
+      assert.deepEqual(Object.keys(input).sort(), ['as_of', 'topic']);
+      const url = 'https://duckdb.org/docs/stable/data/csv/overview';
+      const option = { name: 'DuckDB', fit: 'Đọc CSV trên máy cá nhân.', trial: 'Thử trên một tệp mẫu và đối chiếu số dòng.',
+        limit: '', source_title: 'CSV Overview', source_url: url };
+      if (fault !== 'no-web') notify('item/completed', { item: { type: 'webSearch', action: { type: 'openPage', url } } });
+      const options = [{ ...option, source_url: 'https://fabricated.example/page' }, option];
+      notify('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: JSON.stringify({ options }) } });
+      notify('thread/tokenUsage/updated', {tokenUsage:{total:{inputTokens:17,outputTokens:8}}});
+      notify('turn/completed', {turn:{id:'turn',status:'completed'}});
+      continue;
+    }
+    assert.ok(process.argv.includes('web_search="disabled"'));
+    assert.ok(params.outputSchema.required.includes('goc_nhin_vi'));
     const target = input.records.find((m) => m.id === input.target_id);
     const sent = input.records.find((m) => m.kind === 'sent');
     const evidence = (m) => [{ id: fault === 'source' ? -1 : m.id, quote: m.body }];
@@ -57,6 +71,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       tieu_de_vi: sent ? 'Kết quả kiểm tra' : 'Yêu cầu kiểm tra',
       intent: 'request',
       tom_tat_vi: [{ tieng_viet: 'Người gửi cần xác nhận.', evidence: evidence(target) }],
+      goc_nhin_vi: [], chu_de_tra_cuu: '',
       reply,
       viec_can_lam_vi: [],
       can_lam_ro_vi: [],

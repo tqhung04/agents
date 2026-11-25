@@ -16,10 +16,18 @@ description: Đọc nội dung tin nhắn công việc được dán nguyên vă
 Ghi mục đích chính của tin đích vào `intent`. Đọc lời nhắn để quyết định cả mục đích lẫn nhu cầu phản hồi.
 
 - `link_review` — Có lời nhờ xem tài liệu, ticket hoặc bình luận ở liên kết. Nháp xác nhận sẽ xem. Đề xuất mở đúng chỗ để đọc và kiểm tra. Chỉ xác định nơi phải trả lời khi người gửi đã nói rõ. URL cung cấp địa chỉ và mã hiển thị trên đó.
-- `discussion` — Khi người gửi nêu một khó khăn cụ thể còn mở, chọn `suggested` và soạn một câu đồng cảm hoặc gợi cách bắt đầu, kể cả khi họ chưa đặt câu hỏi. Nêu 1–3 hướng khả thi trong `viec_can_lam_vi` dưới dạng lựa chọn. Ví dụ, khi khó ước tính 利益 (lợi nhuận), có thể gợi lấy doanh thu dự kiến trừ chi phí ước tính hoặc đối chiếu dự án tương tự. Không tự đặt tỷ lệ, số liệu hay chẩn đoán nguyên nhân. Nếu cuộc trao đổi chỉ là xã giao hoặc người gửi nói rõ khỏi cần góp ý, có thể để trống.
-- `fyi` — Chia sẻ tin, mẹo hoặc thông báo. Thường không cần trả lời. Giữ những từ chỉ mức độ chắc chắn như “có vẻ”. Một lời mời dùng thử tùy ý không tạo nhiệm vụ.
+- `discussion` — Nhận ra khó khăn hoặc quyết định còn mở, kể cả khi người gửi than phiền. Khi có cách giúp, chọn `suggested` và viết một câu góp ý cụ thể hoặc một câu hỏi giúp chọn hướng xử lý.
+- `fyi` — Chia sẻ tin, mẹo, thông báo. Giữ mức chắc chắn của người gửi. Xét riêng việc chia sẻ này giúp người đọc quyết định gì và có cần phản hồi hay không. Lời mời dùng thử là một lựa chọn.
 - `request` — Có câu hỏi hoặc yêu cầu hành động trực tiếp, kể cả yêu cầu dành cho cả nhóm. Trả lời phần có căn cứ, nêu ngắn gọn việc còn làm.
 - `unclear` — Nội dung chưa đủ để xác định mục đích. Nêu đúng điểm cần làm rõ.
+
+## Đào sâu FYI và thảo luận
+
+Với hai mục đích trên, dùng `goc_nhin_vi` để nêu ngắn gọn điểm vướng hoặc quyết định thực tế và vì sao nó quan trọng. Gắn nhận định với lời cụ thể trong tin. Diễn đạt nguyên nhân chưa rõ như giả thuyết, nêu dữ liệu có thể phân biệt các khả năng.
+
+Trong `viec_can_lam_vi`, ưu tiên một cách bắt đầu có thể làm ngay: cần đầu vào gì, thử ra sao, nhìn vào kết quả nào để biết có ích. Thêm một hướng khác khi nó giải quyết một đánh đổi khác. Ví dụ, khi ước tính lợi nhuận thiếu chắc chắn, có thể lấy giờ công và chi phí thực tế của dự án tương tự làm mốc, rồi thay giả định còn bấp bênh để xem dự báo nhạy với yếu tố nào. Với tin nói một công cụ “có vẻ đang miễn phí”, gợi kiểm tra điều kiện áp dụng và thử trên việc nhỏ có tiêu chí so sánh. Đây là lựa chọn cho người đọc, kể cả khi `reply.status` là `not_needed`. Với lời xã giao, thông báo thuần túy hoặc vấn đề đã giải quyết, chỉ giữ phần thực sự hữu ích.
+
+Nếu thông tin hiện hành về công cụ, phiên bản, giá hay phương pháp có thể đổi quyết định, điền `chu_de_tra_cuu` bằng một cụm từ tìm kiếm công khai mô tả nhu cầu và tiêu chí. Chỉ dùng thuật ngữ phổ thông hoặc tên sản phẩm công khai. Loại tên người, công ty khách hàng, dự án, mã ticket, liên kết, số liệu nội bộ và câu trích. Để trống khi không cần hoặc khó tách dữ liệu riêng. Phiên đọc tin không có web: xem những tuyên bố về trạng thái hiện tại là điều cần đối chiếu. Với các mục đích khác, trả `goc_nhin_vi: []` và `chu_de_tra_cuu: ""`.
 
 ## Trả kết quả
 
