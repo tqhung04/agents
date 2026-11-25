@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { fail, generate, model, reasoningEffort } from './codex.mjs';
-import { publicTopic } from './research.mjs';
 
 const skillFile = new URL('./skill/analyze-chatwork-message/SKILL.md', import.meta.url);
 const skillInstructions = readFileSync(skillFile, 'utf8')
@@ -10,7 +9,7 @@ const skillInstructions = readFileSync(skillFile, 'utf8')
   .trim();
 if (!skillInstructions) throw new Error('Skill phân tích tin nhắn của Tomo thiếu nội dung hướng dẫn.');
 
-const promptVersion = 'tomo-plain-text-1';
+const promptVersion = 'tomo-plain-text-2';
 const intents = ['link_review', 'discussion', 'fyi', 'request', 'unclear'];
 const str = { type: 'string' };
 const enumOf = (...values) => ({ type: 'string', enum: values });
@@ -36,7 +35,6 @@ function schemaFor(input) {
     intent: enumOf(...intents),
     tom_tat_vi: arr(item),
     goc_nhin_vi: arr(item),
-    chu_de_tra_cuu: str,
     viec_can_lam_vi: arr(item),
     can_lam_ro_vi: arr(item),
     reply: obj({
@@ -183,20 +181,34 @@ function groundStandaloneReply(result, input, targetText) {
   result.clarify = [];
 }
 
-// Preserve exact numbers, ticket references, email addresses and links in
-// factual claims. A plausible-looking code is not evidence of a real code.
+// Consume whole links, identifiers and quantities so a fraction cannot serve
+// as evidence for a different number (e.g. 1,5x must never support 5x).
+const literalPattern = new RegExp([
+  /https?:\/\/[^\s<>"。、]+/.source,
+  /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/.source,
+  /(?<day>\d{1,2})\s+tháng\s+(?<month>\d{1,2})(?:\s+năm\s+(?<year>\d{4}))?(?![\p{L}\p{N}_])/.source,
+  /(?<factor>\d+(?:[.,]\d+)*)(?:[^\S\n]*[x×]|[^\S\n]+lần)(?![\p{L}\p{N}_]|[-./:][a-z0-9])/.source,
+  /[a-z0-9]+(?:[-_./:][a-z0-9]+|(?<=\d),(?=\d)[a-z0-9]+)*%?/.source,
+].join('|'), 'giu');
+
 function literals(text) {
-  const units =
-    text
-      .normalize('NFKC')
-      .replace(/\[([^\]\n]*)\]\((https?:\/\/[^\s()]+)\)/giu, '$1 $2')
-      .replace(/(?:bình luận|comment|コメント)\s*(?:số|ID)?[\s#:]*([0-9]+)\b/giu, 'comment-$1')
-      .match(
-        /https?:\/\/[^\s<>"。、]+|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|[a-z0-9]+(?:[-_./:][a-z0-9]+)*%?/giu,
-      ) || [];
-  return units
-    .filter((unit) => /\d|@|^https?:\/\/|^[A-Z]{2,}[-_][A-Z_-]+$/u.test(unit))
-    .map((unit) => unit.toLowerCase().replace(/[.,;!?]+$/u, ''));
+  const prose = text.normalize('NFKC')
+    .replace(/\[([^\]\n]*)\]\((https?:\/\/[^\s()]+)\)/giu, '$1 $2')
+    .replace(/(?:bình luận|comment|コメント)\s*(?:số|ID)?[\s#:]*([0-9]+)\b/giu, 'comment-$1');
+  const values = [];
+  for (const match of prose.matchAll(literalPattern)) {
+    const { factor, day, month, year } = match.groups;
+    if (factor) {
+      // A single separator followed by three digits can also denote thousands.
+      const number = factor.replace(/^(\d+),(\d{1,2}|\d{4,})$/u, '$1.$2');
+      values.push(number + 'x');
+    } else if (day) {
+      values.push([day, month, year].filter(Boolean).join('/'));
+    } else if (/\d|@|^https?:\/\/|^[A-Z]{2,}[-_][A-Z_-]+$/u.test(match[0])) {
+      values.push(match[0].toLowerCase().replace(/[.,;!?]+$/u, ''));
+    }
+  }
+  return values;
 }
 
 function supportedValues(claim) {
@@ -303,7 +315,6 @@ export async function analyze({ input, serialized }, scope) {
         language: raw.reply.language,
         summary: vietnameseItems(raw.tom_tat_vi),
         insights: explore ? vietnameseItems(raw.goc_nhin_vi || []) : [],
-        researchTopic: explore ? publicTopic(raw.chu_de_tra_cuu) : '',
         steps: vietnameseItems(raw.viec_can_lam_vi),
         clarify: vietnameseItems(raw.can_lam_ro_vi),
         reply: {

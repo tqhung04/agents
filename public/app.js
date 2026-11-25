@@ -11,6 +11,7 @@ const paths = {
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   msg: '<path d="M4 5h16v12H9l-5 4z"/>',
   copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V3H3v13h5"/>',
+  external: '<path d="M14 4h6v6m0-6L10 14m0-9H5v14h14v-5"/>',
   spark: '<path d="m11 3 2.1 6.1L19 11l-5.9 2.1L11 19l-2.1-5.9L3 11l5.9-1.9zM19 2v4m-2-2h4"/>',
 };
 const icon = (name) => '<svg class="i" aria-hidden="true" viewBox="0 0 24 24">' + paths[name] + '</svg>';
@@ -24,7 +25,6 @@ const state = {
   analysis: null,
   busy: new Set(),
   savingStatus: new Set(),
-  researching: new Set(),
   version: 0,
   notice: '',
 };
@@ -161,28 +161,12 @@ function drawNew() {
   updateAuthControls();
 }
 function sourceButtons(items) {
-  return (
-    '<span class="refs">' +
-    items
-      .map(
-        (r, i) =>
-          '<button class="ref" data-source="' +
-          r.id +
-          '" data-quote="' +
-          esc(r.quote) +
-          '" title="Xem căn cứ ' +
-          r.id +
-          '" aria-label="Xem trích dẫn từ tin ' +
-          r.id +
-          ', nguồn ' +
-          (i + 1) +
-          '">#' +
-          r.id +
-          '</button>',
-      )
-      .join('') +
-    '</span>'
-  );
+  return '<span class="refs">' + items.map((r,i) => {
+    const label = items.length === 1 ? 'Nguồn' : 'Nguồn ' + (i + 1);
+    const preview = esc(r.quote.replace(/\s+/g, ' ').slice(0, 80));
+    return '<button class="ref" data-source="' + r.id + '" data-quote="' + esc(r.quote) +
+      '" title="' + preview + '" aria-label="Xem trích dẫn · ' + preview + '">' + label + '</button>';
+  }).join('') + '</span>';
 }
 function resultPart(title, items, ordered = false) {
   if (!items.length) return '';
@@ -210,31 +194,6 @@ function tokenUsageText({ input_tokens: input, output_tokens: output }) {
   }
   const format = new Intl.NumberFormat('vi-VN').format;
   return `Tổng ${format(input + output)} token · ${format(input)} đầu vào · ${format(output)} đầu ra`;
-}
-function researchView(analysis) {
-  const research = analysis.research;
-  const busy = state.researching.has(analysis.id);
-  const options = research?.options || [];
-  const links = options.map((item) => {
-    const url = URL.parse(item.source_url);
-    if (url?.protocol !== 'https:') return '';
-    return '<li><strong>' + esc(item.name) + '</strong><p>' + esc(item.fit) + '</p><p>' +
-      esc(item.trial) + '</p>' + (item.limit ? '<p>' + esc(item.limit) + '</p>' : '') +
-      '<a href="' + esc(url.href) + '" target="_blank" rel="noopener noreferrer">' +
-      esc(item.source_title) + ' · ' + esc(url.hostname) + '</a></li>';
-  }).join('');
-  const report = research ? '<h3>Công cụ và phương pháp đã tra cứu</h3><p class="hint">' +
-    esc(research.topic) + ' · ' + esc(fmtDate(research.checkedAt)) + '</p>' +
-    (links ? '<ul>' + links + '</ul>' : '<p>Chưa có nguồn web đủ căn cứ cho chủ đề này.</p>') +
-    '<p class="meta">' + esc(tokenUsageText(research)) + ' · ' + esc(research.model) + '</p>' : '';
-  return '<section class="result-section research">' + report +
-    '<details' + (busy ? ' open' : '') + '><summary>Tra cứu công cụ hiện tại</summary>' +
-    '<form id="research-form"><label class="field" for="research-topic">Chủ đề công khai gửi cho công cụ tìm kiếm</label>' +
-    '<input class="control" id="research-topic" required maxlength="180" placeholder="Nhập từ khóa công khai" value="' +
-    esc(research?.topic || analysis.result.researchTopic || '') +
-    '"><p class="hint">Bạn có thể sửa từ khóa trước khi tra cứu.</p><div class="inline-error" role="alert"></div>' +
-    '<div class="actions"><button class="secondary" type="submit" data-needs-auth' + (busy ? ' disabled' : '') + '>' +
-    (busy ? 'Đang tra cứu…' : 'Tra cứu') + '</button></div></form></details></section>';
 }
 function resultView() {
   const a = state.analysis;
@@ -289,11 +248,19 @@ function resultView() {
     a.sources.length +
     ' nguồn · ' +
     esc(fmtDate(a.created_at)) +
-    '</div>' + (explore ? researchView(a) : '')
+    '</div>'
   );
 }
 function messageLabel(m) {
-  return '#' + m.id + ' · ' + m.body.replace(/\s+/g, ' ').slice(0, 45);
+  return fmtDate(m.sent_at || m.created_at) + ' · ' + m.body.replace(/\s+/g, ' ').trim().slice(0,45);
+}
+function chatworkLink(thread, message) {
+  const source = thread.chatwork;
+  if (!source || message.id !== thread.messages[0]?.id) return '';
+  if (!source.room_id || !source.message_id) return '<span data-pending-chatwork-link="' + thread.id + '" hidden></span>';
+  const href = 'https://www.chatwork.com/#!rid' + encodeURIComponent(source.room_id) + '-' + encodeURIComponent(source.message_id);
+  return '<a class="chatwork-link" href="' + href + '" target="_blank" rel="noopener noreferrer">' +
+    icon('external') + 'Mở tin gốc trên Chatwork</a>';
 }
 function drawThread() {
   const t = state.thread;
@@ -308,9 +275,7 @@ function drawThread() {
         m.kind +
         '" id="msg-' +
         m.id +
-        '"><div class="msg-head"><span class="id-chip">#' +
-        m.id +
-        '</span>' +
+        '"><div class="msg-head">' +
         typeLabels[m.kind] +
         ' <time title="' +
         (m.sent_at ? 'Thời điểm gửi gốc' : 'Thời điểm nhập vào Tomo') +
@@ -320,7 +285,8 @@ function drawThread() {
         '</time></div><div class="body">' +
         esc(m.body) +
         '</div>' +
-        (m.parent_id ? '<small class="meta">Liên quan đến #' + m.parent_id + '</small>' : '') +
+        chatworkLink(t, m) +
+        (m.parent_id ? '<small class="meta">Liên quan đến ' + esc(messageLabel(t.messages.find(parent => parent.id === m.parent_id))) + '</small>' : '') +
         '</article>',
     )
     .join('');
@@ -359,8 +325,7 @@ function drawThread() {
     ' tin nhắn · Tạo ngày ' +
     esc(new Date(t.created_at).toLocaleDateString('vi-VN')) +
     '</p>' + (t.chatwork ? '<p class="subtitle">' + esc(t.chatwork.kind) + ' · ' + esc(t.chatwork.sender) + ' · ' + esc(t.chatwork.room_name) +
-      (t.chatwork.room_id && t.chatwork.message_id ? ' · <a target="_blank" rel="noopener noreferrer" href="https://www.chatwork.com/#!rid' +
-      encodeURIComponent(t.chatwork.room_id) + '-' + encodeURIComponent(t.chatwork.message_id) + '">Mở tin gốc trên Chatwork</a>' : '') + '</p>' : '') +
+      '</p>' : '') +
     '</div><button type="button" id="change-status" class="secondary"></button></div>' +
     '<div class="layout work-layout"><section class="card pad"><div class="split">' +
     panelTitle('msg', 'Dòng trao đổi') +
@@ -438,15 +403,13 @@ function evidenceDialog(id, quote) {
   const m = state.thread.messages.find((x) => x.id === id);
   if (!m) return;
   $('#dialog-content').innerHTML =
-    '<div class="split"><h2>Căn cứ từ tin #' +
-    id +
-    '</h2><button class="icon-btn" data-close aria-label="Đóng">✕</button></div><p class="hint">' +
+    '<div class="split"><h2>Trích dẫn nguồn</h2><button class="icon-btn" data-close aria-label="Đóng">✕</button></div><p class="hint">' +
     typeLabels[m.kind] +
     '</p><blockquote class="source-quote">' +
     esc(quote) +
     '</blockquote><div class="field">Toàn bộ tin nhắn</div><div class="body">' +
     esc(m.body) +
-    '</div>';
+    '</div>' + chatworkLink(state.thread, m);
   $('#dialog').showModal();
 }
 async function doAnalysis() {
@@ -482,45 +445,7 @@ function formBusy(form, on) {
   form.querySelectorAll('button[type=submit],button.primary').forEach((b) => (b.disabled = on));
   updateAuthControls();
 }
-async function submitResearch(form) {
-  const analysis = state.analysis;
-  if (!analysis || state.researching.has(analysis.id)) return;
-  const input = $('#research-topic', form);
-  const topic = input.value;
-  const previousResearch = analysis.research;
-  const button = $('button', form);
-  state.researching.add(analysis.id);
-  input.readOnly = true;
-  button.disabled = true;
-  button.textContent = 'Đang tra cứu…';
-  $('.inline-error', form).textContent = '';
-  try {
-    const res = await api('/api/threads/' + state.thread.id + '/research', { analysis_id: analysis.id, topic });
-    if (state.analysis?.id === analysis.id) {
-      state.analysis.research = res.research;
-      if (res.cached) notify('Dùng lại kết quả tra cứu trong 24 giờ · 0 token mới.');
-    }
-  } catch (err) {
-    if (form.isConnected) $('.inline-error', form).textContent = err.message;
-    else notify(err.message);
-  } finally {
-    state.researching.delete(analysis.id);
-    if (state.analysis?.id === analysis.id) {
-      if (state.analysis.research !== previousResearch) $('#result').innerHTML = resultView();
-      const currentButton = $('#research-form button');
-      if (currentButton) {
-        currentButton.textContent = 'Tra cứu';
-        $('#research-topic').readOnly = false;
-      }
-      updateAuthControls();
-    }
-  }
-}
 document.addEventListener('submit', async (e) => {
-  if (e.target.id === 'research-form') {
-    e.preventDefault();
-    return submitResearch(e.target);
-  }
   if (!['create', 'add-form'].includes(e.target.id)) return;
   e.preventDefault();
   const form = e.target,
@@ -623,7 +548,6 @@ function updateAuthControls() {
     button.disabled =
       state.auth !== 'configured' ||
       button.form?.dataset.sending === 'true' ||
-      (button.form?.id === 'research-form' && state.researching.has(state.analysis?.id)) ||
       (button.id === 'analyze' && state.busy.has(state.thread?.id));
     button.title = state.auth === 'configured' ? '' : 'Chọn nút đăng nhập Codex ở góc trên.';
   });
@@ -678,6 +602,17 @@ async function syncLive(toggle = false) {
     if (next.last && lastScan !== next.last.time) {
       lastScan = next.last.time;
       await refreshNav();
+      const thread = state.thread;
+      const pending = thread && '[data-pending-chatwork-link="' + thread.id + '"]';
+      if (pending && next.last.duplicates > 0 && $(pending)) {
+        const updated = await api('/api/threads/' + thread.id);
+        if (state.thread === thread && updated.chatwork?.room_id && updated.chatwork.message_id) {
+          thread.chatwork = updated.chatwork;
+          document.querySelectorAll(pending).forEach(el => {
+            el.outerHTML = chatworkLink(thread, thread.messages[0]);
+          });
+        }
+      }
     }
   } catch (e) {
     if (toggle) notify(e.message);

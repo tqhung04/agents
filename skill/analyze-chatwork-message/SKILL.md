@@ -27,7 +27,7 @@ Với hai mục đích trên, dùng `goc_nhin_vi` để nêu ngắn gọn điể
 
 Trong `viec_can_lam_vi`, ưu tiên một cách bắt đầu có thể làm ngay: cần đầu vào gì, thử ra sao, nhìn vào kết quả nào để biết có ích. Thêm một hướng khác khi nó giải quyết một đánh đổi khác. Ví dụ, khi ước tính lợi nhuận thiếu chắc chắn, có thể lấy giờ công và chi phí thực tế của dự án tương tự làm mốc, rồi thay giả định còn bấp bênh để xem dự báo nhạy với yếu tố nào. Với tin nói một công cụ “có vẻ đang miễn phí”, gợi kiểm tra điều kiện áp dụng và thử trên việc nhỏ có tiêu chí so sánh. Đây là lựa chọn cho người đọc, kể cả khi `reply.status` là `not_needed`. Với lời xã giao, thông báo thuần túy hoặc vấn đề đã giải quyết, chỉ giữ phần thực sự hữu ích.
 
-Nếu thông tin hiện hành về công cụ, phiên bản, giá hay phương pháp có thể đổi quyết định, điền `chu_de_tra_cuu` bằng một cụm từ tìm kiếm công khai mô tả nhu cầu và tiêu chí. Chỉ dùng thuật ngữ phổ thông hoặc tên sản phẩm công khai. Loại tên người, công ty khách hàng, dự án, mã ticket, liên kết, số liệu nội bộ và câu trích. Để trống khi không cần hoặc khó tách dữ liệu riêng. Phiên đọc tin không có web: xem những tuyên bố về trạng thái hiện tại là điều cần đối chiếu. Với các mục đích khác, trả `goc_nhin_vi: []` và `chu_de_tra_cuu: ""`.
+Với thông tin có thể thay đổi, nêu rõ đâu là lời người gửi và điều cần kiểm chứng. Với mục đích ngoài FYI và thảo luận, trả `goc_nhin_vi: []`.
 
 ## Trả kết quả
 

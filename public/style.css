@@ -464,7 +464,6 @@ input::placeholder {
   margin: 6px 0;
   line-height: 1.6;
 }
-.id-chip,
 .ref {
   font-size: 11px;
   color: #55518e;
@@ -531,18 +530,21 @@ summary {
   margin: 5px 0;
   overflow-wrap: anywhere;
 }
-.research li + li {
-  margin-top: 14px;
-}
-.research li p {
-  margin: 4px 0;
-}
-.research a {
+.chatwork-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--violet);
-  overflow-wrap: anywhere;
+  background: var(--light);
+  border-radius: 6px;
+  padding: 4px 8px;
+  text-underline-offset: 2px;
+  font-size: 13px;
+  margin-top: 4px;
 }
-.research summary {
-  font-weight: 600;
+.chatwork-link .i {
+  width: 14px;
+  height: 14px;
 }
 .refs {
   display: inline-flex;

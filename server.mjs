@@ -3,10 +3,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze, makeInput } from './agent.mjs';
-import { publicTopic, researchConfig, researchTools } from './research.mjs';
 import { createLive } from './live.mjs';
 import { credentials, requireCredentials, canUseCache, fail } from './codex.mjs';
-import { listThreads, getThread, detail, addThread, addMessage, setThreadStatus, cachedAnalysis, saveAnalysis, getAnalysis, saveResearch, importChatwork, chatworkRooms } from './store.mjs';
+import { listThreads, getThread, detail, addThread, addMessage, setThreadStatus, cachedAnalysis, saveAnalysis, importChatwork, chatworkRooms } from './store.mjs';
 
 const allowedHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 const staticFiles = new Map([
@@ -72,22 +71,6 @@ async function analyzeThread(thread, data) {
     return { analysis, title: completion.title, cached: false };
   });
 }
-async function researchThread(threadId, data) {
-  const topic = publicTopic(data.topic);
-  if (!topic) throw fail(400, 'Nhập chủ đề công khai dài 3–180 ký tự, bỏ liên kết, email và mã ticket.');
-  if (!Number.isSafeInteger(data.analysis_id)) throw fail(400, 'Hãy chọn một lần phân tích.');
-  const analysis = getAnalysis(threadId, data.analysis_id);
-  if (!['discussion', 'fyi'].includes(analysis.result.intent)) throw fail(400, 'Tra cứu dành cho tin chia sẻ và thảo luận.');
-  const { scope } = await requireCredentials();
-  const previous = analysis.research;
-  if (canUseCache(scope) && previous?.options.length && previous.config === researchConfig && previous.topic === topic &&
-      Date.now() - Date.parse(previous.checkedAt) < 86400000) return { research: previous, cached: true };
-  return runOnce(JSON.stringify([scope, analysis.id, topic]), async () => {
-    const research = await researchTools(topic, scope);
-    saveResearch(analysis.id, research);
-    return { research, cached: false };
-  });
-}
 async function runOnce(requestKey, task) {
   if (inflight.has(requestKey)) return inflight.get(requestKey);
   if (inflight.size) throw fail(429, 'AI đang xử lý yêu cầu khác. Vui lòng thử lại khi hoàn tất.');
@@ -145,14 +128,13 @@ const server = http.createServer(async (req, res) => {
       await requireCredentials();
       return json(res, 201, addThread(data));
     }
-    const match = path.match(/^\/api\/threads\/(\d+)(?:\/(messages|analyze|status|research))?$/);
+    const match = path.match(/^\/api\/threads\/(\d+)(?:\/(messages|analyze|status))?$/);
     if (!match) throw fail(404, 'Không tìm thấy.');
     const id = Number(match[1]);
     if (req.method === 'GET' && !match[2]) return json(res, 200, detail(id));
     if (req.method !== 'POST') throw fail(405, 'Phương thức không phù hợp.');
     const data = await requestData(req);
     if (match[2] === 'status') return json(res, 200, setThreadStatus(id, data.status));
-    if (match[2] === 'research') return json(res, 200, await researchThread(id, data));
     const thread = detail(id);
     if (match[2] === 'analyze') return json(res, 200, await analyzeThread(thread, data));
     if (match[2] !== 'messages') throw fail(404, 'Không tìm thấy.');

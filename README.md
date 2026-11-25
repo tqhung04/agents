@@ -31,7 +31,6 @@ Kiểm tra đăng nhập bằng `docker compose exec app codex login status`. Đ
 | `store.mjs` | Node.js và SQLite | Lưu hội thoại, quan hệ tin cha–con, các lần phân tích và trích dẫn. Sau khi phân tích thành công, tiêu đề ngắn do AI tạo thay cho tên tạm lấy từ đầu tin. |
 | [skill/analyze-chatwork-message/SKILL.md](skill/analyze-chatwork-message/SKILL.md) | Codex | Hướng dẫn cách đọc trao đổi, tóm tắt bằng tiếng Việt, soạn nháp và trích dẫn nguồn. |
 | `agent.mjs` | Node.js | Nạp skill, gửi nguyên văn các tin được chọn và JSON schema cho AI, kiểm tra cấu trúc, ngôn ngữ và trích dẫn trong kết quả. |
-| `research.mjs` | Node.js và Codex | Tra cứu một chủ đề công khai bằng web, đối chiếu URL trả về với sự kiện tìm kiếm của phiên đó. |
 | `codex.mjs` | Node.js gọi Codex CLI qua stdin/stdout | Kiểm tra cấu hình đăng nhập, mở phiên tạm cho một lần suy luận, chuyển lỗi xác thực và hạn mức thành thông báo tiếng Việt. |
 | Model mà tài khoản Codex được phép dùng | OpenAI | Đọc tin đích và các tin liên quan, tóm tắt, viết nháp, đề xuất bước còn lại và trích nguyên văn căn cứ. |
 | `compose.yaml`, `Dockerfile`, `bin/tomo-login-key` | Docker | Chạy dịch vụ, gắn volume dữ liệu và đăng nhập, nhận key trực tiếp ở Terminal. |
@@ -62,7 +61,7 @@ Mặc định `CHATWORK_BROWSER_MODE=existing`. Mở Chatwork trong Chrome đang
 
 Tomo kiểm tra ngày Nhật và whitelist rồi đọc văn bản đầy đủ trong thẻ `<pre>` của từng dòng **TO** đến tài khoản `3445020` hoặc **TO ALL**. Hãy để cả hai bộ lọc bật trong **表示設定**. Dòng có **RE** được bỏ qua. Phần tên đứng ngay sau nhãn TO được tách theo cấu trúc HTML, kể cả khi tên có lịch nghỉ mới. Toàn bộ thao tác đọc nằm trong danh sách **自分宛て**. Nếu DOM chỉ chứa bản rút gọn, đó là phần văn bản có thể thu thập.
 
-SQLite lưu người gửi, nhóm, nội dung và các ID thật có trên thẻ. Khi có cả room ID và message ID, WebUI hiển thị **Mở tin gốc trên Chatwork**. Với thẻ thiếu ID, Tomo chống trùng theo nhóm, người gửi, loại TO, phút gửi, nội dung và số thứ tự trong các dòng giống hệt nhau. Nếu chính văn bị sửa và vẫn thiếu message ID, Tomo có thể coi đó là tin khác. Khi đọc lại cùng tin với ID đầy đủ, Tomo thêm link vào hội thoại đang có. Quét và nhập dùng 0 token. Chọn **Phân tích** trên từng hội thoại khi cần.
+SQLite lưu người gửi, nhóm, nội dung và các ID thật của dòng trong danh sách. Khi HTML thiếu ID, trình đọc đối chiếu ID của mục đang hiển thị và phút gửi với metadata của dòng. Liên kết **Mở tin gốc trên Chatwork** nằm ngay dưới nội dung tin nhận được và trong hộp xem nguồn. Với thẻ thiếu ID, Tomo chống trùng theo nhóm, người gửi, loại TO, phút gửi, nội dung và số thứ tự trong các dòng giống hệt nhau. Nếu chính văn bị sửa và vẫn thiếu message ID, Tomo có thể coi đó là tin khác. Khi đọc lại cùng tin với ID đầy đủ, Tomo thêm link vào hội thoại đang có. Quét và nhập dùng 0 token. Chọn **Phân tích** trên từng hội thoại khi cần.
 
 ### Dán thủ công
 
@@ -71,8 +70,6 @@ Dán nguyên văn phần nội dung vào ô **Tin nhắn nhận được** rồi
 Hội thoại mới và hội thoại từ bản cũ xuất hiện trong mục **Đang mở** ở sidebar. Chọn **Đóng hội thoại** ở cạnh tiêu đề để chuyển vào mục **Đã đóng**. Bấm mục này để xem lịch sử, chọn một hội thoại rồi bấm **Mở lại hội thoại** khi cần xử lý tiếp. Trạng thái được lưu trong SQLite. Đóng hoặc mở lại hội thoại không tốn token.
 
 Với tin chia sẻ (FYI) hoặc thảo luận, **Điểm đáng chú ý** giải thích vấn đề hay quyết định đằng sau lời nhắn. **Hướng có thể thử** đề xuất việc làm cụ thể cùng cách đánh giá kết quả, kể cả khi bạn không cần nhắn lại.
-
-Mở **Tra cứu công cụ hiện tại**, xem hoặc sửa chủ đề công khai rồi bấm **Tra cứu**. Tomo tạo một phiên Codex riêng nhận chủ đề hiển thị và ngày tra cứu. Hãy bỏ tên riêng, tên dự án hoặc chi tiết nội bộ khỏi chủ đề trước khi gửi. Kết quả có cách thử, đánh đổi, liên kết nguồn, thời điểm và số token của lượt tìm web. Tomo lưu kết quả cùng lần phân tích trong SQLite và có thể dùng lại kết quả cùng chủ đề trong 24 giờ. Với hội thoại cũ, bấm **Phân tích** để nhận phần phân tích mới.
 
 ## Một lần phân tích diễn ra thế nào?
 

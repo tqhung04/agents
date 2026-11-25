@@ -100,5 +100,24 @@ test('reads clipped list DOM and stable TO account, with zero message, link, or 
   await page.locator('#recipient').evaluate(el=>{el.firstChild.data=el.firstChild.data.replace(/^.*?さん/u,'フン（1月10日休）さん');});
   await collect();
   assert.deepEqual(records[2],records[0]);
+  const mention = {roomId:'42',id:'9007199254740994997',createdAt:Date.parse(records[0].sent_at)+1000};
+  await page.locator('#recipient').evaluate((el,mention) => {
+    el.closest('li').__reactFiber$fixture = {return:{
+      memoizedProps:{receivedMention:mention},return:{key:mention.id,return:{type:'ul'}},
+    }};
+  },mention);
+  await collect();
+  assert.equal(records[4].room_id,mention.roomId);
+  assert.equal(records[4].message_id,mention.id);
+  await page.locator('#recipient').evaluate(el => {el.closest('li').__reactFiber$fixture.return.return.key = '17';});
+  await collect();
+  assert.equal(records[6].message_id,null);
+  await page.locator('#recipient').evaluate(el => {
+    const item = el.closest('li').__reactFiber$fixture.return;
+    item.return.key = item.memoizedProps.receivedMention.id;
+    item.memoizedProps.receivedMention.createdAt -= 60000;
+  });
+  await collect();
+  assert.equal(records[8].message_id,null);
   assert.deepEqual(await page.evaluate(()=>window.audit),['自分宛て']);
 });

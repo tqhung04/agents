@@ -104,13 +104,12 @@ const args = [
   ...disabledFeatures.flatMap((feature) => ['--disable', feature]),
 ];
 
-function runTurn(cwd, instructions, input, schema, searchWeb) {
+function runTurn(cwd, instructions, input, schema) {
   return new Promise((resolve, reject) => {
     const sessionArgs = [
       ...args,
       '-c',
-      searchWeb ? 'web_search="live"' : 'web_search="disabled"',
-      ...(searchWeb ? ['-c', 'tools.web_search.context_size="low"'] : []),
+      'web_search="disabled"',
       '-c',
       'sqlite_home=' + JSON.stringify(cwd),
       '-c',
@@ -126,7 +125,6 @@ function runTurn(cwd, instructions, input, schema, searchWeb) {
       usedModel;
     let usage = {},
       lastError;
-    const webUrls = new Set();
     const finish = (error, value) => {
       if (finished) return;
       finished = true;
@@ -201,16 +199,6 @@ function runTurn(cwd, instructions, input, schema, searchWeb) {
         turnId = result?.turn?.id;
       } else if (threadId && params?.threadId === threadId) {
         if (turnId && params.turnId && params.turnId !== turnId) return;
-        if (searchWeb && method === 'item/completed' && params.item?.type === 'webSearch') {
-          const { action, results } = params.item;
-          if (action?.type === 'openPage' || action?.type === 'findInPage') webUrls.add(action.url);
-          const collect = (node) => {
-            if (!node || typeof node !== 'object') return;
-            if (typeof node.url === 'string') webUrls.add(node.url);
-            for (const value of Object.values(node)) collect(value);
-          };
-          collect(results);
-        }
         if (
           method === 'item/completed' &&
           params.item?.type === 'agentMessage' &&
@@ -231,7 +219,6 @@ function runTurn(cwd, instructions, input, schema, searchWeb) {
             model: usedModel,
             inputTokens: usage.inputTokens || 0,
             outputTokens: usage.outputTokens || 0,
-            webUrls: [...webUrls],
           });
         }
       }
@@ -247,10 +234,10 @@ function runTurn(cwd, instructions, input, schema, searchWeb) {
   });
 }
 
-export async function generate({ instructions, input, schema, scope, searchWeb = false }) {
+export async function generate({ instructions, input, schema, scope }) {
   const cwd = await mkdtemp(join(tmpdir(), 'tomo-'));
   try {
-    const response = await runTurn(cwd, instructions, input, schema, searchWeb);
+    const response = await runTurn(cwd, instructions, input, schema);
     verifiedScope = scope;
     return response;
   } catch (err) {

@@ -17,6 +17,39 @@ export function inspectList({ selector, rooms, date, account }) {
   const allowed = new Set(rooms);
   const records = [];
   const occurrences = new Map();
+  function cardIdentity(row, sentAt) {
+    const asId = value => {
+      if (Number.isSafeInteger(value)) value = String(value);
+      return typeof value === 'string' && /^[1-9]\d{0,29}$/u.test(value) ? value : null;
+    };
+    const meta = [row, ...row.querySelectorAll('[data-mid], [data-rid], [data-message-id], [data-room-id], a[href]')];
+    let roomId = null, messageId = null;
+    for (const el of meta) {
+      if (el.closest('pre')) continue;
+      roomId ||= asId(el.dataset.rid || el.dataset.roomId);
+      messageId ||= asId(el.dataset.mid || el.dataset.messageId);
+      if (!el.matches('a[href]')) continue;
+      const link = el.getAttribute('href').match(/^(?:https:\/\/(?:www\.)?chatwork\.com\/?)?#!rid([1-9]\d{0,29})-([1-9]\d{0,29})$/u);
+      if (link) return {room_id:link[1], message_id:link[2]};
+    }
+    if (!roomId || !messageId) {
+      // Chatwork's plain <li> carries no HTML IDs. Its rendered ReceivedMention item has the
+      // real pair. Confirm the item's React key and displayed minute before using it.
+      const marker = Object.getOwnPropertyNames(row).find(k => k.startsWith('__reactFiber$'));
+      let mention;
+      let fiber = marker && row[marker];
+      for (let depth = 0; fiber && depth < 12 && fiber.type !== 'ul' && fiber.stateNode !== list; depth++, fiber = fiber.return) {
+        mention ||= fiber.memoizedProps?.receivedMention;
+        if (!mention) continue;
+        const mid = asId(mention.id), rid = asId(mention.roomId);
+        if (!mid || !rid || mid !== asId(fiber.key)) continue;
+        if ((roomId && roomId !== rid) || (messageId && messageId !== mid)) break;
+        if (Number.isSafeInteger(mention.createdAt) && Math.floor(mention.createdAt / 60000) === Date.parse(sentAt) / 60000)
+          return {room_id:rid, message_id:mid};
+      }
+    }
+    return {room_id:roomId, message_id:messageId};
+  }
   let older = false;
   for (const row of list.children) {
     if (row.tagName !== 'LI') continue;
@@ -60,24 +93,12 @@ export function inspectList({ selector, rooms, date, account }) {
     const sender = row.querySelector('.userName')?.textContent.trim();
     if (!sender) throw Error('Không đọc được tên người gửi trong 自分宛て.');
 
-    // A link in the message body can point to a different message. Only use card metadata.
-    const meta = [row, ...row.querySelectorAll('[data-mid], [data-rid], [data-message-id], [data-room-id], a[href]')]
-      .filter(el => !el.closest('pre'));
-    const numeric = value => /^[1-9]\d{0,29}$/u.test(value || '') ? value : null;
-    let roomId = null, messageId = null;
-    for (const el of meta) {
-      roomId ||= numeric(el.dataset.rid || el.dataset.roomId);
-      messageId ||= numeric(el.dataset.mid || el.dataset.messageId);
-      if (!el.matches('a[href]')) continue;
-      const link = el.getAttribute('href').match(/^(?:https:\/\/(?:www\.)?chatwork\.com\/?)?#!rid([1-9]\d{0,29})-([1-9]\d{0,29})$/u);
-      if (link) { roomId = link[1]; messageId = link[2]; break; }
-    }
     const sentAt = date + 'T' + stamp[3].padStart(2,'0') + ':' + stamp[4] + ':00+09:00';
     const kind = all ? 'TO ALL' : 'TO';
     const same = JSON.stringify([room, sender, kind, sentAt, body]);
     const occurrence = occurrences.get(same) || 0;
     occurrences.set(same, occurrence + 1);
-    records.push({room_id:roomId, message_id:messageId, room_name:room, sender, kind, sent_at:sentAt, body, occurrence});
+    records.push({...cardIdentity(row, sentAt), room_name:room, sender, kind, sent_at:sentAt, body, occurrence});
   }
   return { records, older, count:list.children.length, height:list.scrollHeight };
 }

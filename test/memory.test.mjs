@@ -242,6 +242,30 @@ test('conversation context, evidence checks, language selection, cache and persi
   assert.equal(english.data.analysis.result.language, 'en');
   assert.match(english.data.analysis.result.reply.text, /I will check/);
 
+  await t.test('FYI accepts Vietnamese multiplier notation only when the complete value is cited', async () => {
+    const body = 'Có vẻ dùng miễn phí đến 31/12 (bình thường sẽ tốn 1,5x).';
+    const {data:thread} = await post('/api/threads', {body, request_id:'cited-fyi-price'});
+    const target = thread.messages[0].id;
+    const route = '/api/threads/' + thread.id + '/analyze';
+    const analyze = async (claim, quote = body) => {
+      const evidence = [{id:target, quote}];
+      await fault(JSON.stringify({
+        tieu_de_vi:'Chi phí chế độ nhanh', intent:'fyi',
+        tom_tat_vi:[{tieng_viet:claim, evidence}], goc_nhin_vi:[],
+        viec_can_lam_vi:[], can_lam_ro_vi:[], reply:{language:'vi',status:'not_needed',draft:'',evidence},
+      }));
+      return post(route, {target_id:target, source_ids:[target]});
+    };
+    // Exercise rejections before the valid result is cached for this input.
+    for (const claim of ['Chi phí là 5x.', 'Chi phí là 1,6 lần.', 'Chi phí là 1,5%.',
+      'Miễn phí đến ngày 31 tháng 12 năm 2026.']) assert.equal((await analyze(claim)).status,422,claim);
+    assert.equal((await analyze('Chi phí thường là 1,5 lần.', 'miễn phí đến 31/12')).status,422);
+    const ok = await analyze('Có vẻ miễn phí đến ngày 31 tháng 12. Chi phí bình thường là 1,5 lần (1.5x).');
+    assert.equal(ok.status,200,ok.data.error);
+    assert.equal(ok.data.analysis.result.summary[0].evidence[0].quote,body);
+    await fault('');
+  });
+
   await t.test('original messages and a ticket reference printed inside a URL', async () => {
     const url = 'https://tracker.example.test/view/OPS-1042#comment-90217';
     const original = '　お疲れ様です。\r\n\r\n\t以下チケットをご確認ください。\r\n' + url + '  \n';
@@ -323,7 +347,6 @@ test('conversation context, evidence checks, language selection, cache and persi
       intent: 'discussion',
       tom_tat_vi: [{ tieng_viet: 'Người gửi thấy khó ước tính lợi nhuận dự án.', evidence }],
       goc_nhin_vi: [{ tieng_viet: 'Cần biết giả định nào làm thay đổi dự báo lợi nhuận.', evidence }],
-      chu_de_tra_cuu: 'mô phỏng dự báo lợi nhuận',
       viec_can_lam_vi: [{ tieng_viet: suggestion, evidence }],
       can_lam_ro_vi: [],
       reply: { language: 'vi', status: 'suggested', draft, evidence },
@@ -341,11 +364,11 @@ test('conversation context, evidence checks, language selection, cache and persi
     assert.equal(saved.reply.text, draft);
     assert.deepEqual(saved.steps, [{ text: suggestion, evidence }]);
     assert.equal(saved.insights[0].text, 'Cần biết giả định nào làm thay đổi dự báo lợi nhuận.');
-    assert.equal(saved.researchTopic, 'mô phỏng dự báo lợi nhuận');
+    assert.ok(!Object.hasOwn(saved, 'researchTopic'));
     await fault('');
   });
 
-  await t.test('FYI keeps practical options without a reply and searches only the public topic', async () => {
+  await t.test('FYI keeps practical options without a reply and has no web research action', async () => {
     const body = 'Có vẻ xử lý CSV trên máy sẽ nhanh hơn. Nội bộ ABC-8976.';
     const created = (await post('/api/threads', { body, request_id: 'fyi-research' })).data;
     const target = created.messages[0].id;
@@ -356,7 +379,7 @@ test('conversation context, evidence checks, language selection, cache and persi
     await fault(JSON.stringify({
       tieu_de_vi: 'Xử lý CSV trên máy', intent: 'fyi',
       tom_tat_vi: [{ tieng_viet: 'Người gửi gợi ý xử lý tệp trên máy.', evidence }],
-      goc_nhin_vi: [{ tieng_viet: insight, evidence }], chu_de_tra_cuu: topic,
+      goc_nhin_vi: [{ tieng_viet: insight, evidence }],
       viec_can_lam_vi: [{ tieng_viet: 'Chạy cùng một tệp rồi so thời gian và số dòng.', evidence }],
       can_lam_ro_vi: [], reply: { language: 'vi', status: 'not_needed', draft: '', evidence },
     }));
@@ -366,27 +389,10 @@ test('conversation context, evidence checks, language selection, cache and persi
     assert.equal(analysis.result.insights[0].text, insight);
     assert.equal(analysis.result.reply.status, 'not_needed');
     assert.equal(analysis.result.steps.length, 1);
-    assert.equal(analysis.research, null);
-    const args = { analysis_id: analysis.id, topic };
+    assert.ok(!Object.hasOwn(analysis,'research'));
     const count = (await calls()).length;
-    assert.equal((await post(path + '/research', args)).status, 404);
-    assert.equal((await post(route + '/research', { ...args, topic: body })).status, 400);
-    assert.equal((await post(route + '/research', args, { Origin: 'https://example.invalid' })).status, 403);
-    const researched = await post(route + '/research', args);
-    assert.equal(researched.status, 200);
-    const report = researched.data.research;
-    assert.deepEqual(report.options.map(o => o.name), ['DuckDB']);
-    assert.equal(report.input_tokens + report.output_tokens, 25);
-    const logged = await calls();
-    assert.equal(logged.length, count + 1);
-    assert.deepEqual(logged.at(-1).input, { topic, as_of: report.checkedAt.slice(0, 10) });
-    assert.equal((await post(route + '/research', args)).data.cached, true);
-    assert.equal((await calls()).length, logged.length);
-    assert.deepEqual((await (await fetch(base + route)).json()).analysis.research, report);
-    await fault('no-web');
-    const unverified = await post(route + '/research', { ...args, topic: 'CSV công cụ khác' });
-    assert.deepEqual(unverified.data.research.options, []);
-    assert.deepEqual((await (await fetch(base + route)).json()).analysis.result, analysis.result);
+    assert.equal((await post(route + '/research', {analysis_id:analysis.id, topic})).status, 404);
+    assert.equal((await calls()).length, count);
     await fault('');
   });
 
