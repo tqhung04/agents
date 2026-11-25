@@ -31,6 +31,7 @@ test('conversation context, evidence checks, language selection, cache and persi
         CODEX_HOME: dir,
         TOMO_CODEX_MODEL: model,
         TOMO_CODEX_REASONING_EFFORT: effort,
+        CHATWORK_ROOM_WHITELIST: ' R&D, ビックカメラ案件(社内チャット) ,',
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -66,6 +67,51 @@ test('conversation context, evidence checks, language selection, cache and persi
   const first = { title: 'Test', body: '今日中に確認できますか。', request_id: 'test-root-1' };
   assert.equal((await (await fetch(base + '/api/status')).json()).state, 'missing');
   assert.equal((await post('/api/threads', first)).status, 401);
+  await t.test('Chatwork import works without AI, keeps exact source identity and never reopens duplicates', async () => {
+    const item = { room_id: '1024', room_name: 'R&D', message_id: '9007199254740993999', sender: '送信者', body: '一行目\n二行目', kind: 'TO ALL', sent_at: new Date().toISOString() };
+    const send = (value) => post('/api/import/chatwork', value);
+    assert.equal((await send(item)).status, 409);
+    await post('/api/chatwork/live', { enabled:true });
+    item.live_run = (await post('/api/chatwork/worker', { id:'00000000-0000-4000-a000-000000000001' })).data.run;
+    assert.deepEqual((await (await fetch(base + '/api/import/chatwork/settings')).json()).rooms, ['R&D', 'ビックカメラ案件(社内チャット)']);
+    assert.equal((await send({ ...item, room_name: 'R&D 外部' })).status, 403);
+    assert.equal((await post('/api/import/chatwork', item, { Origin: 'https://example.invalid' })).status, 403);
+    assert.equal((await send({ ...item, kind: 'RE' })).status, 400);
+    assert.equal((await send({ ...item, sent_at: new Date(Date.now() - 86400000).toISOString() })).status, 400);
+    const results = await Promise.all([send(item), send(item)]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 201]);
+    const path = '/api/threads/' + results[0].data.thread_id;
+    const thread = await (await fetch(base + path)).json();
+    assert.deepEqual(thread.chatwork, { room_id: item.room_id, message_id: item.message_id, room_name: item.room_name, sender: item.sender, kind: item.kind });
+    assert.equal(thread.messages[0].body, item.body);
+    assert.equal(thread.messages[0].sent_at, item.sent_at);
+    assert.equal(thread.analysis, null);
+    assert.equal((await post(path + '/status', { status: 'closed' })).status, 200);
+    assert.equal((await send({ ...item, body: 'Đã sửa' })).data.created, false);
+    assert.equal((await (await fetch(base + path)).json()).status, 'closed');
+    const other = await send({ ...item, message_id: '9007199254740993998', kind: 'TO' });
+    assert.equal(other.status, 201);
+    assert.notEqual(other.data.thread_id, thread.id);
+    const card = {...item,room_id:null,message_id:null,body:'Tin từ HTML'};
+    const anonymous = await send(card);
+    assert.equal(anonymous.status,201);
+    assert.equal((await send(card)).data.thread_id,anonymous.data.thread_id);
+    assert.equal((await send({...card,occurrence:1})).status,201);
+    const sourcePath = '/api/threads/' + anonymous.data.thread_id;
+    assert.equal((await (await fetch(base+sourcePath)).json()).chatwork.message_id,null);
+    await post(sourcePath+'/status',{status:'closed'});
+    const withLink = {...card,room_id:'42',message_id:'9007199254740994555'};
+    assert.equal((await send(withLink)).data.thread_id,anonymous.data.thread_id);
+    const upgraded = await (await fetch(base+sourcePath)).json();
+    assert.equal(upgraded.chatwork.message_id,withLink.message_id);
+    assert.equal(upgraded.status,'closed');
+    assert.equal((await send({...withLink,message_id:'9007199254740994556'})).status,201);
+    assert.equal((await send({...withLink,room_id:null,body:'Edited'})).data.thread_id,anonymous.data.thread_id);
+    assert.equal((await send({...card,message_id:'fake-id'})).status,400);
+    await assert.rejects(readFile(join(dir, 'calls')), { code: 'ENOENT' });
+    await post('/api/chatwork/live', { enabled:false });
+    assert.equal((await send(item)).status, 409);
+  });
   await writeFile(authFile, 'test fixture');
   const { data: a } = await post('/api/threads', first);
   assert.equal(a.status, 'open');
@@ -366,12 +412,26 @@ test('conversation context, evidence checks, language selection, cache and persi
     // Recreate the previous schema with the real threads, messages and analyses from this fixture.
     await stop();
     const legacy = new DatabaseSync(join(dir, 'tomo.sqlite'));
+    let oldCard;
     try {
       legacy.exec('ALTER TABLE threads DROP COLUMN status');
+      const cols = 'room_id,message_id,thread_id,room_name,sender,kind';
+      legacy.exec(`CREATE TABLE legacy_sources (room_id TEXT NOT NULL,message_id TEXT NOT NULL,thread_id INTEGER UNIQUE REFERENCES threads(id),
+        room_name TEXT NOT NULL,sender TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(room_id,message_id));
+        INSERT INTO legacy_sources(${cols}) SELECT ${cols} FROM chatwork_sources WHERE message_id IS NOT NULL AND room_id IS NOT NULL;
+        DROP TABLE chatwork_sources; ALTER TABLE legacy_sources RENAME TO chatwork_sources;`);
+      oldCard = legacy.prepare(`SELECT c.*,m.sent_at FROM chatwork_sources c JOIN messages m ON c.thread_id=m.thread_id
+        WHERE c.kind='TO' AND m.parent_id IS NULL LIMIT 1`).get();
+      legacy.prepare('UPDATE messages SET body=? WHERE thread_id=? AND parent_id IS NULL').run('Tên cũ (休み)さん\n本文',oldCard.thread_id);
     } finally {
       legacy.close();
     }
     await start();
+    await post('/api/chatwork/live',{enabled:true});
+    const {data:lease} = await post('/api/chatwork/worker',{id:'00000000-0000-4000-a000-000000000001'});
+    const migrated = await post('/api/import/chatwork',{...oldCard,room_id:null,message_id:null,body:'本文',live_run:lease.run});
+    assert.deepEqual(migrated.data,{created:false,thread_id:oldCard.thread_id});
+    await post('/api/chatwork/live',{enabled:false});
     const readThread = async () => (await fetch(base + path)).json();
     const history = async () => (await fetch(base + '/api/threads')).json();
     const original = await readThread();

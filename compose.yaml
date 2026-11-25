@@ -12,6 +12,7 @@ services:
       CODEX_HOME: /home/node/.codex
       TOMO_CODEX_MODEL: ${TOMO_CODEX_MODEL:-}
       TOMO_CODEX_REASONING_EFFORT: ${TOMO_CODEX_REASONING_EFFORT:-low}
+      CHATWORK_ROOM_WHITELIST: ${CHATWORK_ROOM_WHITELIST:-}
     volumes:
       - inbox:/data
       - codex-auth:/home/node/.codex

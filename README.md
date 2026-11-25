@@ -40,6 +40,32 @@ Kiểm tra đăng nhập bằng `docker compose exec app codex login status`. Đ
 
 ## Dán tin từ Chatwork
 
+### Nhập tin hôm nay từ Chrome
+
+Đặt tên nhóm được phép nhập trong `.env`, ngăn cách bằng dấu phẩy. Tomo khớp đúng tên hiển thị, phân biệt hoa thường. Danh sách trống sẽ tắt nhập.
+
+```dotenv
+CHATWORK_ROOM_WHITELIST=R&D,ビックカメラ案件(社内チャット)
+```
+
+Chạy `docker compose up -d --build app` sau khi đổi whitelist. Trên Mac dùng Node.js 22.23 trở lên và Google Chrome. Cài trình đọc một lần bằng `npm ci --prefix importer --ignore-scripts`.
+
+Đăng ký trình đọc chạy trên Mac khi đăng nhập tài khoản người dùng:
+
+```sh
+node importer/install.mjs
+```
+
+Mặc định `CHATWORK_BROWSER_MODE=existing`. Mở Chatwork trong Chrome đang đăng nhập và bật **Allow remote debugging for this browser instance** trong `chrome://inspect/#remote-debugging`. Lần đầu bật **LIVE**, chọn **Allow / 許可**. Playwright giữ kết nối này qua các lượt quét và các lần tắt/bật LIVE. Khi kết nối Chrome đã mất, Tomo hiện **Kết nối lại** để bạn chủ động cấp quyền cho phiên mới.
+
+**LIVE** đọc danh sách **自分宛て** mỗi 30 giây. **OFF** dừng đọc Chatwork. Trình đọc trên Mac giữ kết nối Chrome ở trạng thái chờ và chỉ kiểm tra công tắc ở localhost. Khi WebUI tạm ngừng, trình đọc cũng ngừng quét. Docker khởi động lại ở trạng thái OFF. Có thể chạy trình đọc ở Terminal bằng `npm --prefix importer run live`. Chế độ tùy chọn `CHATWORK_BROWSER_MODE=profile` dùng hồ sơ Chrome riêng, cần đăng nhập Chatwork trong hồ sơ đó. Chạy lại `node importer/install.mjs` sau khi đổi chế độ.
+
+Tomo kiểm tra ngày Nhật và whitelist rồi đọc văn bản đầy đủ trong thẻ `<pre>` của từng dòng **TO** đến tài khoản `3445020` hoặc **TO ALL**. Hãy để cả hai bộ lọc bật trong **表示設定**. Dòng có **RE** được bỏ qua. Phần tên đứng ngay sau nhãn TO được tách theo cấu trúc HTML, kể cả khi tên có lịch nghỉ mới. Toàn bộ thao tác đọc nằm trong danh sách **自分宛て**. Nếu DOM chỉ chứa bản rút gọn, đó là phần văn bản có thể thu thập.
+
+SQLite lưu người gửi, nhóm, nội dung và các ID thật có trên thẻ. Khi có cả room ID và message ID, WebUI hiển thị **Mở tin gốc trên Chatwork**. Với thẻ thiếu ID, Tomo chống trùng theo nhóm, người gửi, loại TO, phút gửi, nội dung và số thứ tự trong các dòng giống hệt nhau. Nếu chính văn bị sửa và vẫn thiếu message ID, Tomo có thể coi đó là tin khác. Khi đọc lại cùng tin với ID đầy đủ, Tomo thêm link vào hội thoại đang có. Quét và nhập dùng 0 token. Chọn **Phân tích** trên từng hội thoại khi cần.
+
+### Dán thủ công
+
 Dán nguyên văn phần nội dung vào ô **Tin nhắn nhận được** rồi bấm **Phân tích**. Bạn có thể dán các dòng ngắn liên tiếp cùng một lần. Tomo giữ xuống dòng và biểu cảm. AI đọc các dòng trong ngữ cảnh, tóm tắt bằng tiếng Việt và soạn nháp theo ngôn ngữ chính. Với trao đổi nêu một khó khăn cụ thể, phần **Hướng có thể thử** đưa ra vài gợi ý để bạn cân nhắc.
 
 Hội thoại mới và hội thoại từ bản cũ xuất hiện trong mục **Đang mở** ở sidebar. Chọn **Đóng hội thoại** ở cạnh tiêu đề để chuyển vào mục **Đã đóng**. Bấm mục này để xem lịch sử, chọn một hội thoại rồi bấm **Mở lại hội thoại** khi cần xử lý tiếp. Trạng thái được lưu trong SQLite. Đóng hoặc mở lại hội thoại không tốn token.

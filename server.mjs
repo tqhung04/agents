@@ -4,8 +4,9 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze, makeInput } from './agent.mjs';
 import { publicTopic, researchConfig, researchTools } from './research.mjs';
+import { createLive } from './live.mjs';
 import { credentials, requireCredentials, canUseCache, fail } from './codex.mjs';
-import { listThreads, getThread, detail, addThread, addMessage, setThreadStatus, cachedAnalysis, saveAnalysis, getAnalysis, saveResearch } from './store.mjs';
+import { listThreads, getThread, detail, addThread, addMessage, setThreadStatus, cachedAnalysis, saveAnalysis, getAnalysis, saveResearch, importChatwork, chatworkRooms } from './store.mjs';
 
 const allowedHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 const staticFiles = new Map([
@@ -19,6 +20,7 @@ const mime = {
   css: 'text/css; charset=utf-8',
 };
 const inflight = new Map();
+const chatworkLive = createLive(chatworkRooms);
 const publicRoot = fileURLToPath(new URL('./public/', import.meta.url));
 
 function json(res, status, data) {
@@ -26,7 +28,7 @@ function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(body);
 }
-async function requestData(req) {
+async function requestData(req, maxBytes = 64000) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json')
     throw fail(415, 'Ứng dụng yêu cầu nội dung JSON.');
   const origin = req.headers.origin;
@@ -39,7 +41,7 @@ async function requestData(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 64000) throw fail(413, 'Nội dung yêu cầu quá dài.');
+    if (size > maxBytes) throw fail(413, 'Nội dung yêu cầu quá dài.');
     chunks.push(chunk);
   }
   let data;
@@ -127,6 +129,16 @@ const server = http.createServer(async (req, res) => {
       if (path === '/health') return json(res, 200, { ok: true });
       if (path === '/api/status') return json(res, 200, { state: (await credentials()).state });
       if (path === '/api/threads') return json(res, 200, listThreads());
+      if (path === '/api/import/chatwork/settings') return json(res, 200, { rooms: [...chatworkRooms] });
+      if (path === '/api/chatwork/live') return json(res, 200, chatworkLive.status());
+    }
+    if (req.method === 'POST' && path === '/api/chatwork/live') return json(res, 200, chatworkLive.toggle((await requestData(req)).enabled));
+    if (req.method === 'POST' && path === '/api/chatwork/worker') return json(res, 200, chatworkLive.worker(await requestData(req)));
+    if (req.method === 'POST' && path === '/api/import/chatwork') {
+      const data = await requestData(req, 512000);
+      chatworkLive.requireRun(data.live_run);
+      const saved = importChatwork(data);
+      return json(res, saved.created ? 201 : 200, saved);
     }
     if (req.method === 'POST' && path === '/api/threads') {
       const data = await requestData(req);

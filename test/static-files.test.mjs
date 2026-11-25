@@ -21,7 +21,7 @@ test('loading the home page assets keeps the API available, including when a fil
   });
   await copyFile(join(root, 'server.mjs'), join(dir, 'server.mjs'));
   await cp(join(root, 'public'), join(dir, 'public'), { recursive: true });
-  for (const file of ['agent.mjs', 'codex.mjs', 'research.mjs', 'store.mjs']) {
+  for (const file of ['agent.mjs', 'codex.mjs', 'research.mjs', 'store.mjs', 'live.mjs']) {
     await symlink(join(root, file), join(dir, file));
   }
   child = spawn(process.execPath, [join(dir, 'server.mjs')], {

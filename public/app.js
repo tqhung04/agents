@@ -76,6 +76,7 @@ function threadLinks(threads, emptyText) {
           '<span><strong>' +
           esc(t.title) +
           '</strong><small>' +
+          (t.sender ? esc(t.sender) + ' · ' : '') +
           t.count +
           ' tin · ' +
           esc(fmtDate(t.updated_at)) +
@@ -357,7 +358,10 @@ function drawThread() {
     t.messages.length +
     ' tin nhắn · Tạo ngày ' +
     esc(new Date(t.created_at).toLocaleDateString('vi-VN')) +
-    '</p></div><button type="button" id="change-status" class="secondary"></button></div>' +
+    '</p>' + (t.chatwork ? '<p class="subtitle">' + esc(t.chatwork.kind) + ' · ' + esc(t.chatwork.sender) + ' · ' + esc(t.chatwork.room_name) +
+      (t.chatwork.room_id && t.chatwork.message_id ? ' · <a target="_blank" rel="noopener noreferrer" href="https://www.chatwork.com/#!rid' +
+      encodeURIComponent(t.chatwork.room_id) + '-' + encodeURIComponent(t.chatwork.message_id) + '">Mở tin gốc trên Chatwork</a>' : '') + '</p>' : '') +
+    '</div><button type="button" id="change-status" class="secondary"></button></div>' +
     '<div class="layout work-layout"><section class="card pad"><div class="split">' +
     panelTitle('msg', 'Dòng trao đổi') +
     '</div><div class="timeline">' +
@@ -653,6 +657,39 @@ async function checkModel() {
   statusTimer = setTimeout(checkModel, status === 'configured' ? 60000 : 10000);
 }
 window.addEventListener('focus', checkModel);
+let liveVersion = 0, lastScan = '', changingLive = false;
+async function syncLive(toggle = false) {
+  if (changingLive) return;
+  const current = ++liveVersion;
+  const button = $('#live-toggle');
+  if (toggle) { changingLive = true; button.disabled = true; }
+  try {
+    const next = await api('/api/chatwork/live', toggle ? { enabled:button.getAttribute('aria-pressed') !== 'true' } : undefined);
+    if (current !== liveVersion) return;
+    button.setAttribute('aria-pressed', String(next.enabled));
+    button.textContent = next.reconnect ? 'Kết nối lại' : next.enabled ? 'LIVE · ON' : 'LIVE · OFF';
+    button.setAttribute('aria-label', next.reconnect ? 'Kết nối lại với Chrome' : 'Đồng bộ Chatwork LIVE');
+    button.title = next.reconnect ? 'Cấp quyền kết nối lại với Chrome' : next.enabled ? 'Tắt đồng bộ Chatwork' : 'Đọc tin Chatwork mỗi 30 giây';
+    const info = $('#live-info');
+    const text = next.last?.error || (next.enabled && (!next.connected ? 'Đang chờ trình đọc Chatwork trên Mac.' :
+      next.scanning ? 'Đang đọc Chatwork…' : next.last ? 'Lần đồng bộ ' + fmtDate(next.last.time) + ' · ' + next.last.created + ' hội thoại mới.' : 'Đang chờ lượt đồng bộ.'));
+    info.textContent = text || '';
+    info.hidden = !text;
+    if (next.last && lastScan !== next.last.time) {
+      lastScan = next.last.time;
+      await refreshNav();
+    }
+  } catch (e) {
+    if (toggle) notify(e.message);
+  } finally {
+    if (toggle) changingLive = false;
+    if (current === liveVersion) button.disabled = false;
+  }
+}
+$('#live-toggle').addEventListener('click', () => syncLive(true));
+syncLive();
+setInterval(() => { if (!document.hidden) syncLive(); }, 2500);
+window.addEventListener('focus', () => refreshNav().catch((e) => notify(e.message)));
 refreshNav().catch((e) => notify(e.message));
 loadLocation();
 checkModel();

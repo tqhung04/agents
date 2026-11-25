@@ -1,0 +1,12 @@
+{
+  "name": "tomo-chatwork-reader",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "live": "node import.mjs",
+    "test": "node --test reader.test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.0"
+  }
+}
