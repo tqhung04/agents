@@ -15,8 +15,14 @@
           ><span data-icon="search"></span
           ><input id="search" type="search" placeholder="Tìm trao đổi" aria-label="Tìm trao đổi"
         /></label>
-        <h2 class="nav-label">Lịch sử trao đổi</h2>
-        <nav id="threads" aria-label="Lịch sử trao đổi"></nav>
+        <nav aria-label="Lịch sử trao đổi">
+          <h2 class="nav-label">Đang mở</h2>
+          <div id="threads"></div>
+          <details id="closed-group">
+            <summary>Đã đóng <span id="closed-count">(0)</span></summary>
+            <div id="closed-threads"></div>
+          </details>
+        </nav>
       </aside>
       <div id="scrim"></div>
       <section class="right">

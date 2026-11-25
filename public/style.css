@@ -57,7 +57,7 @@ button svg.i {
 }
 .shell {
   display: grid;
-  grid-template-columns: 244px minmax(0, 1fr);
+  grid-template-columns: 276px minmax(0, 1fr);
   min-height: 100vh;
 }
 aside {
@@ -145,6 +145,27 @@ aside {
 }
 nav {
   overflow-y: auto;
+}
+#closed-group {
+  margin-top: 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+#closed-group summary {
+  padding: 8px 9px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 13px;
+}
+#closed-group summary:hover {
+  background: #e7e6f5;
+}
+#closed-group summary:focus-visible {
+  outline-offset: -3px;
+}
+#closed-count {
+  color: var(--dim);
+  font-weight: 400;
 }
 .nav-item {
   display: flex;
@@ -258,7 +279,16 @@ main {
   font-size: 14px;
 }
 .intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
   margin-bottom: 29px;
+}
+.intro > div {
+  flex: 1 1 260px;
+  min-width: 0;
 }
 .layout {
   display: grid;
@@ -562,7 +592,7 @@ dialog::backdrop {
 }
 @media (max-width: 1150px) {
   .shell {
-    grid-template-columns: 205px minmax(0, 1fr);
+    grid-template-columns: 236px minmax(0, 1fr);
   }
   aside {
     padding-left: 13px;
@@ -584,7 +614,7 @@ dialog::backdrop {
   }
   aside {
     position: fixed;
-    width: 248px;
+    width: min(276px, 85vw);
     transform: translateX(-102%);
     transition: transform 0.15s;
   }

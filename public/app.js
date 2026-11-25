@@ -23,6 +23,7 @@ const state = {
   sources: new Set(),
   analysis: null,
   busy: new Set(),
+  savingStatus: new Set(),
   version: 0,
   notice: '',
 };
@@ -60,11 +61,9 @@ async function api(path, data) {
   }
   return result;
 }
-function drawNav() {
-  const needle = $('#search').value.toLocaleLowerCase('vi').trim();
-  const filtered = state.threads.filter((t) => t.title.toLocaleLowerCase('vi').includes(needle));
-  $('#threads').innerHTML =
-    filtered
+function threadLinks(threads, emptyText) {
+  return (
+    threads
       .map(
         (t) =>
           '<button class="nav-item ' +
@@ -82,7 +81,19 @@ function drawNav() {
           '</small></span></button>',
       )
       .join('') ||
-    '<span class="nav-note">' + (needle ? 'Không có kết quả.' : 'Chưa có trao đổi nào.') + '</span>';
+    '<span class="nav-note">' + emptyText + '</span>'
+  );
+}
+function drawNav() {
+  const needle = $('#search').value.toLocaleLowerCase('vi').trim();
+  const matches = state.threads.filter((t) => t.title.toLocaleLowerCase('vi').includes(needle));
+  const open = matches.filter((t) => t.status === 'open');
+  const closed = matches.filter((t) => t.status === 'closed');
+  $('#threads').innerHTML = threadLinks(open, needle ? 'Không có kết quả.' : 'Chưa có hội thoại đang mở.');
+  $('#closed-count').textContent = '(' + closed.length + ')';
+  $('#closed-threads').innerHTML = $('#closed-group').open
+    ? threadLinks(closed, needle ? 'Không có kết quả.' : 'Chưa có hội thoại đã đóng.')
+    : '';
 }
 async function refreshNav() {
   state.threads = await api('/api/threads');
@@ -102,6 +113,7 @@ async function loadLocation() {
     state.thread = null;
     state.analysis = null;
     state.notice = '';
+    $('#closed-group').open = false;
     drawNav();
     drawNew();
     return;
@@ -313,13 +325,14 @@ function drawThread() {
     )
     .join('');
   $('#main').innerHTML =
-    '<div class="intro"><h1 class="page-title">' +
+    '<div class="intro"><div><h1 class="page-title">' +
     esc(t.title) +
-    '</h1><p class="subtitle">' +
+    '</h1><p class="subtitle"><span id="thread-status"></span> · ' +
     t.messages.length +
     ' tin nhắn · Tạo ngày ' +
     esc(new Date(t.created_at).toLocaleDateString('vi-VN')) +
-    '</p></div><div class="layout work-layout"><section class="card pad"><div class="split">' +
+    '</p></div><button type="button" id="change-status" class="secondary"></button></div>' +
+    '<div class="layout work-layout"><section class="card pad"><div class="split">' +
     panelTitle('msg', 'Dòng trao đổi') +
     '</div><div class="timeline">' +
     timeline +
@@ -345,7 +358,38 @@ function drawThread() {
     '</div><div id="result">' +
     resultView() +
     '</div></section></div>';
+  drawThreadStatus();
   updateAuthControls();
+}
+function drawThreadStatus() {
+  const t = state.thread;
+  const closed = t.status === 'closed';
+  $('#thread-status').textContent = closed ? 'Đã đóng' : 'Đang mở';
+  const button = $('#change-status');
+  button.textContent = closed ? 'Mở lại hội thoại' : 'Đóng hội thoại';
+  button.disabled = state.savingStatus.has(t.id);
+}
+async function changeThreadStatus() {
+  const t = state.thread;
+  if (!t || state.savingStatus.has(t.id)) return;
+  state.savingStatus.add(t.id);
+  drawThreadStatus();
+  try {
+    const status = t.status === 'open' ? 'closed' : 'open';
+    const saved = await api('/api/threads/' + t.id + '/status', { status });
+    const entry = state.threads.find((item) => item.id === t.id);
+    if (entry) entry.status = saved.status;
+    if (state.thread?.id === t.id) {
+      state.thread.status = saved.status;
+      notify(saved.status === 'closed' ? 'Đã đóng hội thoại.' : 'Đã mở lại hội thoại.');
+    }
+    drawNav();
+  } catch (err) {
+    notify(err.message);
+  } finally {
+    state.savingStatus.delete(t.id);
+    if (state.thread?.id === t.id) drawThreadStatus();
+  }
 }
 function openAdd() {
   const t = state.thread,
@@ -483,6 +527,7 @@ document.addEventListener('click', async (e) => {
   if (b.id === 'model-status') return showLogin();
   if (b.id === 'menu') document.body.classList.toggle('menu-open');
   if (b.id === 'new-thread') navigate(0);
+  if (b.id === 'change-status') await changeThreadStatus();
   if (b.id === 'add-message') openAdd();
   if (b.id === 'analyze') await doAnalysis();
   if (b.id === 'copy') {
@@ -495,6 +540,7 @@ document.addEventListener('click', async (e) => {
   }
 });
 $('#search').addEventListener('input', drawNav);
+$('#closed-group').addEventListener('toggle', drawNav);
 window.addEventListener('hashchange', loadLocation);
 const authLabels = {
   checking: 'Đang kiểm tra Codex',

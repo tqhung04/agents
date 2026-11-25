@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyze, makeInput } from './agent.mjs';
 import { credentials, requireCredentials, canUseCache, fail } from './codex.mjs';
-import { listThreads, getThread, detail, addThread, addMessage, cachedAnalysis, saveAnalysis } from './store.mjs';
+import { listThreads, getThread, detail, addThread, addMessage, setThreadStatus, cachedAnalysis, saveAnalysis } from './store.mjs';
 
 const allowedHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 const staticFiles = new Map([
@@ -114,12 +114,13 @@ const server = http.createServer(async (req, res) => {
       await requireCredentials();
       return json(res, 201, addThread(data));
     }
-    const match = path.match(/^\/api\/threads\/(\d+)(?:\/(messages|analyze))?$/);
+    const match = path.match(/^\/api\/threads\/(\d+)(?:\/(messages|analyze|status))?$/);
     if (!match) throw fail(404, 'Không tìm thấy.');
     const id = Number(match[1]);
     if (req.method === 'GET' && !match[2]) return json(res, 200, detail(id));
     if (req.method !== 'POST') throw fail(405, 'Phương thức không phù hợp.');
     const data = await requestData(req);
+    if (match[2] === 'status') return json(res, 200, setThreadStatus(id, data.status));
     const thread = detail(id);
     if (match[2] === 'analyze') return json(res, 200, await analyzeThread(thread, data));
     if (match[2] !== 'messages') throw fail(404, 'Không tìm thấy.');

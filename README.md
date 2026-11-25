@@ -41,6 +41,8 @@ Kiểm tra đăng nhập bằng `docker compose exec app codex login status`. Đ
 
 Dán nguyên văn phần nội dung vào ô **Tin nhắn nhận được** rồi bấm **Phân tích**. Bạn có thể dán các dòng ngắn liên tiếp cùng một lần. Tomo giữ xuống dòng và biểu cảm. AI đọc các dòng trong ngữ cảnh, tóm tắt bằng tiếng Việt và soạn nháp theo ngôn ngữ chính. Với trao đổi nêu một khó khăn cụ thể, phần **Hướng có thể thử** đưa ra vài gợi ý để bạn cân nhắc.
 
+Hội thoại mới và hội thoại từ bản cũ xuất hiện trong mục **Đang mở** ở sidebar. Chọn **Đóng hội thoại** ở cạnh tiêu đề để chuyển vào mục **Đã đóng**. Bấm mục này để xem lịch sử, chọn một hội thoại rồi bấm **Mở lại hội thoại** khi cần xử lý tiếp. Trạng thái được lưu trong SQLite. Đóng hoặc mở lại hội thoại không tốn token.
+
 ## Một lần phân tích diễn ra thế nào?
 
 1. Bạn dán tin và bấm **Phân tích**. Node.js kiểm tra cấu hình đăng nhập và lưu tin gốc vào SQLite. Khi mở trao đổi cũ, bạn có thể chọn **Thêm tin liên quan**, ghi **Tin nhận được** hoặc **Tôi đã trả lời**, rồi phân tích tiếp.

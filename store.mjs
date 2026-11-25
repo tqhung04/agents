@@ -20,6 +20,18 @@ const now = () => new Date().toISOString();
 const one = (sql, ...args) => db.prepare(sql).get(...args);
 const all = (sql, ...args) => db.prepare(sql).all(...args);
 const run = (sql, ...args) => db.prepare(sql).run(...args);
+
+db.exec('BEGIN IMMEDIATE');
+try {
+  if (!one("SELECT 1 FROM pragma_table_info('threads') WHERE name='status'")) {
+    db.exec("ALTER TABLE threads ADD COLUMN status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed'))");
+  }
+  db.exec('COMMIT');
+} catch (err) {
+  if (db.isTransaction) db.exec('ROLLBACK');
+  throw err;
+}
+
 function validatedMessage(data) {
   const body = data.body;
   if (typeof body !== 'string' || body.length === 0) throw fail(400, 'Hãy nhập nội dung tin nhắn.');
@@ -38,7 +50,7 @@ function unpack(row) {
   return row ? { ...row, result: JSON.parse(row.result), sources: JSON.parse(row.sources) } : null;
 }
 export function getThread(id) {
-  const thread = one('SELECT id,title,created_at FROM threads WHERE id=?', id);
+  const thread = one('SELECT id,title,status,created_at FROM threads WHERE id=?', id);
   if (!thread) throw fail(404, 'Không tìm thấy trao đổi.');
   return thread;
 }
@@ -111,8 +123,15 @@ export function addMessage(thread, data) {
 
 export function listThreads() {
   return all(
-    'SELECT t.id,t.title,count(m.id) AS count,max(m.created_at) AS updated_at FROM threads t JOIN messages m ON m.thread_id=t.id GROUP BY t.id ORDER BY max(m.id) DESC',
+    'SELECT t.id,t.title,t.status,count(m.id) AS count,max(m.created_at) AS updated_at FROM threads t JOIN messages m ON m.thread_id=t.id GROUP BY t.id ORDER BY max(m.id) DESC',
   );
+}
+
+export function setThreadStatus(id, status) {
+  if (status !== 'open' && status !== 'closed') throw fail(400, 'Trạng thái hội thoại không hợp lệ.');
+  const thread = one('UPDATE threads SET status=? WHERE id=? RETURNING id,status', status, id);
+  if (!thread) throw fail(404, 'Không tìm thấy trao đổi.');
+  return thread;
 }
 
 export function cachedAnalysis(threadId, fingerprint) {

@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm, readFile, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 test('conversation context, evidence checks, language selection, cache and persistence', async (t) => {
@@ -67,6 +68,7 @@ test('conversation context, evidence checks, language selection, cache and persi
   assert.equal((await post('/api/threads', first)).status, 401);
   await writeFile(authFile, 'test fixture');
   const { data: a } = await post('/api/threads', first);
+  assert.equal(a.status, 'open');
   assert.equal(a.messages.length, 1);
   assert.equal((await post('/api/threads', first)).data.id, a.id);
   const { data: b } = await post('/api/threads', {
@@ -310,4 +312,39 @@ test('conversation context, evidence checks, language selection, cache and persi
     assert.equal(lastCall.effort, effort);
     assert.equal((await post(path + '/analyze', params)).data.cached, true);
   }
+
+  await t.test('existing history migrates to open and closing or reopening survives restart', async () => {
+    // Recreate the previous schema with the real threads, messages and analyses from this fixture.
+    await stop();
+    const legacy = new DatabaseSync(join(dir, 'tomo.sqlite'));
+    try {
+      legacy.exec('ALTER TABLE threads DROP COLUMN status');
+    } finally {
+      legacy.close();
+    }
+    await start();
+    const readThread = async () => (await fetch(base + path)).json();
+    const history = async () => (await fetch(base + '/api/threads')).json();
+    const original = await readThread();
+    assert.equal(original.status, 'open');
+    assert.equal(original.messages.length, 2);
+    assert.ok(original.analysis);
+    assert.ok((await history()).every((thread) => thread.status === 'open'));
+    const endpoint = path + '/status';
+    assert.equal((await post(endpoint, { status: 'closed' }, { Origin: 'https://example.invalid' })).status, 403);
+    assert.equal((await post(endpoint, { status: 'pending' })).status, 400);
+    assert.equal((await post('/api/threads/999999/status', { status: 'closed' })).status, 404);
+    assert.equal((await readThread()).status, 'open');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.deepEqual(await post(endpoint, { status: 'closed' }), { status: 200, data: { id: a.id, status: 'closed' } });
+    }
+    await stop();
+    await start();
+    assert.deepEqual(await readThread(), { ...original, status: 'closed' });
+    const rows = await history();
+    assert.deepEqual(rows.filter((thread) => thread.status === 'closed').map((thread) => thread.id), [a.id]);
+    assert.equal((await post(endpoint, { status: 'open' })).status, 200);
+    assert.deepEqual(await readThread(), original);
+    assert.ok((await history()).every((thread) => thread.status === 'open'));
+  });
 });
