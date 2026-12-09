@@ -1,4 +1,4 @@
 .env
 /runtime/
 /data/
-/importer/node_modules/
+/agents/importer/node_modules/
